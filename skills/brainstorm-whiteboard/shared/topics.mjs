@@ -3,8 +3,17 @@ import { BoardError, isRecord } from "./scene.mjs";
 import { createBoard } from "./store.mjs";
 
 export const DEFAULT_TOPIC_ID = "default";
-export function createTopics() {
+export function createTopics(initialTopics = []) {
   const topics = new Map([[DEFAULT_TOPIC_ID, { topicId: DEFAULT_TOPIC_ID, name: "Main", board: createBoard() }]]);
+  const imported = new Set();
+  for (const topic of initialTopics) {
+    if (!isRecord(topic) || typeof topic.topicId !== "string" || !topic.topicId ||
+        typeof topic.name !== "string" || !topic.name.trim() || topic.name.length > 80 || imported.has(topic.topicId)) {
+      throw new BoardError(400, "Invalid or duplicate imported topic.");
+    }
+    imported.add(topic.topicId);
+    topics.set(topic.topicId, { topicId: topic.topicId, name: topic.name, board: createBoard(topic.scene) });
+  }
   return {
     list() { return { defaultTopicId: DEFAULT_TOPIC_ID, topics: [...topics.values()].map(({ topicId, name }) => ({ topicId, name })) }; },
     get(topicId = DEFAULT_TOPIC_ID) {

@@ -4,8 +4,8 @@ const freeze = (value) => {
   if (value && typeof value === "object") { Object.freeze(value); for (const child of Object.values(value)) freeze(child); }
   return value;
 };
-export function createBoard() {
-  let working = freeze({ versionId: `v-${randomUUID()}`, scene: canonicalScene({ elements: [] }) });
+export function createBoard(initialScene = { elements: [] }) {
+  let working = freeze({ versionId: `v-${randomUUID()}`, scene: canonicalScene(initialScene) });
   const seals = new Map([[working.versionId, working]]);
   let latest = working.versionId;
   const pending = () => working.versionId !== latest;
@@ -20,7 +20,13 @@ export function createBoard() {
   return {
     state() { return structuredClone({ ...working, latestSealedVersionId: latest, hasUnsealedChanges: pending(), sealedCount: seals.size }); },
     read(input = {}) {
-      if (!isRecord(input) || Object.keys(input).some((key) => !["target", "compareTo", "includeImage"].includes(key))) throw new BoardError(400, "Invalid read parameters.");
+      if (!isRecord(input) || Object.keys(input).some((key) => !["target", "compareTo", "includeImage", "format", "ids"].includes(key))) throw new BoardError(400, "Invalid read parameters.");
+      const format = input.format ?? "scene";
+      if (!["scene", "compact", "changes"].includes(format)) throw new BoardError(400, "Use scene, compact or changes format.");
+      if (input.ids !== undefined && (!Array.isArray(input.ids) || !input.ids.every((id) => typeof id === "string") || format === "changes")) {
+        throw new BoardError(400, "Element IDs are supported on scene and compact reads.");
+      }
+      if (format === "changes" && input.compareTo === undefined) throw new BoardError(400, "Changes format requires compareTo.");
       const target = "target" in input ? input.target : "latest";
       if (typeof target !== "string" || !target || input.includeImage !== undefined && typeof input.includeImage !== "boolean") throw new BoardError(400, "Invalid read target/image flag.");
       const snapshot = exactSeal(target === "latest" ? latest : target);
@@ -31,6 +37,19 @@ export function createBoard() {
         result.compareTo = baseline.versionId;
         result.changes = sceneDiff(baseline.scene, snapshot.scene);
       }
+      if (input.ids) {
+        for (const id of input.ids) if (!snapshot.scene.elements.some((element) => element.id === id)) throw new BoardError(404, `Element is unavailable: ${id}`);
+        result.scene.elements = result.scene.elements.filter((element) => input.ids.includes(element.id));
+      }
+      if (format === "compact") {
+        result.elementCount = snapshot.scene.elements.length;
+        result.elements = result.scene.elements.map(({ id, type, text, x, y, width, height, containerId, startBinding, endBinding }) => ({
+          id, type, ...(text === undefined ? {} : { text }), x, y, width, height,
+          ...(containerId ? { containerId } : {}),
+          ...(startBinding ? { from: startBinding.elementId } : {}), ...(endBinding ? { to: endBinding.elementId } : {}),
+        }));
+      }
+      if (format !== "scene") delete result.scene;
       return result;
     },
     edit(input) {

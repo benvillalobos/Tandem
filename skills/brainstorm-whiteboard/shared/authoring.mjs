@@ -1,4 +1,5 @@
 import { BoardError, canonicalScene, fingerprint, operationsBetween } from "./scene.mjs";
+import { createBoard } from "./store.mjs";
 
 export const CONNECTOR_META = "brainstormWhiteboard.authoring";
 const META = CONNECTOR_META;
@@ -83,17 +84,18 @@ function declaredArrow(scene, arrow) {
 export function addLabeledBox(input, options) {
   const scene = canonicalScene(input);
   const { id, labelId, text, x, y, width, height, groupIds = [], frameId = null,
-    fill = "#edf3fb", stroke = "#2b456b", strokeWidth = 1.5, fontSize = 20, align = "center", vertical = "middle", customData } = options;
+    fill = "#edf3fb", stroke = "#2b456b", strokeWidth = 1.5, fontSize = 20, fontFamily = 2, lineHeight = 1.15,
+    roughness = 0, align = "center", vertical = "middle", customData } = options;
   if (scene.elements.some((element) => element.id === id || element.id === labelId) || id === labelId) reject("new box/label IDs must be different and unused.");
   if (typeof text !== "string" || !["left", "center", "right"].includes(align) || !["top", "middle", "bottom"].includes(vertical)) reject("use literal text and supported label alignment.");
   const node = {
     id, type: "rectangle", x, y, width, height, groupIds: [...groupIds], frameId,
-    backgroundColor: fill, strokeColor: stroke, strokeWidth, fillStyle: "solid", roughness: 0,
+    backgroundColor: fill, strokeColor: stroke, strokeWidth, fillStyle: "solid", roughness,
     boundElements: [{ id: labelId, type: "text" }], ...(customData === undefined ? {} : { customData }),
   };
   const label = labelPosition(node, {
-    id: labelId, type: "text", x, y, width: width - 20, height: text.split("\n").length * fontSize * 1.15,
-    text, originalText: text, fontSize, fontFamily: 2, lineHeight: 1.15, autoResize: false,
+    id: labelId, type: "text", x, y, width: width - 20, height: text.split("\n").length * fontSize * lineHeight,
+    text, originalText: text, fontSize, fontFamily, lineHeight, autoResize: false,
     textAlign: align, verticalAlign: vertical, containerId: id, groupIds: [...groupIds], frameId, strokeColor: stroke,
   });
   return finish(scene, [...scene.elements, node, label]);
@@ -176,4 +178,94 @@ export function deleteNode(input, id) {
     const boundElements = element.boundElements.filter((binding) => !removed.has(binding.id));
     return fingerprint(boundElements) === fingerprint(element.boundElements) ? element : { ...element, boundElements };
   }));
+}
+
+export function moveRow(input, { nodeIds, annotationIds = [], dx = 0, dy = 0 }) {
+  const scene = canonicalScene(input);
+  if (!Array.isArray(nodeIds) || !nodeIds.length || !Array.isArray(annotationIds) ||
+      !Number.isFinite(dx) || !Number.isFinite(dy)) reject("moveRow needs nodeIds and finite dx/dy.");
+  const selected = new Set([...nodeIds, ...annotationIds]);
+  if (selected.size !== nodeIds.length + annotationIds.length) reject("row IDs must be unique.");
+  const replacements = new Map();
+  for (const id of nodeIds) {
+    const node = box(scene, id);
+    moveResizeNode(scene, id, { x: node.x + dx, y: node.y + dy });
+    replacements.set(id, { ...node, x: node.x + dx, y: node.y + dy });
+    for (const reference of node.boundElements.filter((binding) => binding.type === "text")) {
+      const label = find(scene, reference.id);
+      if (selected.has(label.id)) reject("bound labels already move with their node.");
+      replacements.set(label.id, { ...label, x: label.x + dx, y: label.y + dy });
+    }
+  }
+  for (const id of annotationIds) {
+    const annotation = find(scene, id);
+    if (annotation.type !== "text" || annotation.containerId || annotation.boundElements.length || annotation.locked || annotation.angle || annotation.frameId) {
+      reject("row annotations must be explicit unlocked standalone text without connectors or a frame.");
+    }
+    replacements.set(id, { ...annotation, x: annotation.x + dx, y: annotation.y + dy });
+  }
+  const staged = { ...scene, elements: scene.elements.map((element) => replacements.get(element.id) ?? element) };
+  for (const arrow of scene.elements.filter((element) => element.type === "arrow" &&
+      (selected.has(element.startBinding?.elementId) || selected.has(element.endBinding?.elementId)))) {
+    const declaration = declaredArrow(scene, arrow);
+    replacements.set(arrow.id, nodeIds.includes(declaration.fromId) && nodeIds.includes(declaration.toId)
+      ? { ...arrow, x: arrow.x + dx, y: arrow.y + dy }
+      : connectorGeometry(staged, arrow, declaration));
+  }
+  return finish(scene, scene.elements.map((element) => replacements.get(element.id) ?? element));
+}
+
+export function addBranch(input, { fromId, branches, gap = 120, spacing = 80 }) {
+  const scene = canonicalScene(input), from = box(scene, fromId);
+  if (!Array.isArray(branches) || !branches.length || !Number.isFinite(gap) || !Number.isFinite(spacing) || gap < 0 || spacing < 0) {
+    reject("addBranch needs branches and nonnegative gap/spacing.");
+  }
+  const sourceLabel = from.boundElements.find((binding) => binding.type === "text");
+  const label = sourceLabel ? find(scene, sourceLabel.id) : undefined;
+  const occupied = scene.elements.filter((element) => ["rectangle", "diamond", "ellipse", "text"].includes(element.type));
+  let nextY = from.y;
+  const actions = branches.flatMap((branch) => {
+    if (!branch || typeof branch.id !== "string" || typeof branch.text !== "string") reject("each branch needs an id and text.");
+    const geometry = { x: from.x + from.width + gap, y: nextY, width: from.width, height: from.height };
+    const overlaps = (element) => geometry.x < element.x + element.width && geometry.x + geometry.width > element.x &&
+      geometry.y < element.y + element.height && geometry.y + geometry.height > element.y;
+    let collisions;
+    while ((collisions = occupied.filter(overlaps)).length) {
+      geometry.y = Math.max(...collisions.map((element) => element.y + element.height)) + spacing;
+    }
+    if (from.frameId) {
+      const frame = find(scene, from.frameId);
+      if (geometry.x < frame.x || geometry.y < frame.y || geometry.x + geometry.width > frame.x + frame.width ||
+          geometry.y + geometry.height > frame.y + frame.height) reject("branch layout does not fit its source frame.");
+    }
+    occupied.push(geometry); nextY = geometry.y + geometry.height + spacing;
+    return [
+      { type: "addBox", options: { id: branch.id, labelId: branch.labelId ?? `${branch.id}-label`, text: branch.text,
+        ...geometry,
+        fill: from.backgroundColor, stroke: from.strokeColor, strokeWidth: from.strokeWidth, roughness: from.roughness,
+        fontFamily: label?.fontFamily ?? 2, lineHeight: label?.lineHeight ?? 1.15, fontSize: label?.fontSize ?? 20, frameId: from.frameId } },
+      { type: "connect", options: { id: branch.arrowId ?? `${fromId}-${branch.id}`, fromId, toId: branch.id } },
+    ];
+  });
+  return authorActions(scene, actions);
+}
+
+export function authorActions(input, actions) {
+  const scene = canonicalScene(input);
+  if (!Array.isArray(actions) || !actions.length || actions.length > 100) reject("use 1-100 authoring actions.");
+  const draft = createBoard(scene);
+  for (const action of actions) {
+    if (!action || Object.keys(action).some((key) => !["type", "options"].includes(key)) || !action.options) reject("an action needs type and options.");
+    const current = draft.state();
+    const operations = action.type === "addBox" ? addLabeledBox(current.scene, action.options)
+      : action.type === "connect" ? connectNodes(current.scene, action.options)
+      : action.type === "moveRow" ? moveRow(current.scene, action.options)
+      : action.type === "addBranch" ? addBranch(current.scene, action.options)
+      : action.type === "rename" ? renameLabel(current.scene, action.options.id, action.options.text)
+      : action.type === "move" ? moveResizeNode(current.scene, action.options.id, action.options.geometry)
+      : action.type === "remove" ? deleteNode(current.scene, action.options.id)
+      : reject(`unknown action ${action.type}.`);
+    draft.edit({ expectedVersionId: current.versionId, operations });
+  }
+  return finish(scene, draft.state().scene.elements);
 }

@@ -9,7 +9,7 @@
     "prebuild": "npm run assets",
     "build": "tsc --noEmit && vite build --logLevel warn",
     "start": "node scripts/whiteboard.mjs serve",
-    "test": "node --test tests/store.test.mjs tests/topics.test.mjs tests/authoring.test.mjs",
+    "test": "node --test tests/*.test.mjs",
     "prove": "node scripts/prove.mjs"
   },
   "dependencies": {

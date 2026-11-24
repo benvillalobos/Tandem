@@ -12,7 +12,9 @@ Start with `node scripts\whiteboard.mjs serve`, keep the owned command running,
 and use its printed URL. `GET /health` returns
 `{service:"optional-whiteboard/v1",instanceId,url,pid,memoryOnly:true,defaultTopicId}`.
 Verify that identity when reusing an existing URL. Restart loses all RAM topics,
-working states and seals; exports are not restoration.
+working states and seals. Explicit `serve --import "<backup-directory>"`
+loads checksummed drawing exports into a new instance with new seals, not the
+old history.
 
 All JSON operations below require:
 
@@ -46,6 +48,48 @@ invocation. Human and agent use the same content engine.
 | `POST /edit` | `{topicId,expectedVersionId,operations,expectedLatestSealedVersionId?}` | `{topicId,topicName,versionId,scene,latestSealedVersionId,hasUnsealedChanges,sealedCount,effects}` |
 | `POST /seal` | `{topicId,expectedVersionId}` | `{topicId,topicName,versionId,sealed:true,hasUnsealedChanges:false}` |
 | `POST /snapshot` | `{topicId,target?:"latest"|exactSeal}` | `{topicId,topicName,versionId,sealed:true,hasUnsealedChanges,image}` |
+| `POST /apply` | `{topicId,expectedVersionId,operations?:[],actions?:[],includeImage?:boolean}` | `{topicId,versionId,sealed:true,effects:{added,changed,removed},image?}` |
+| `GET /questions?topicId=...` | Instance header | `{topicId,revision,paths,questions}` |
+| `POST /questions` | `{topicId,expectedRevision,paths?:[],questions?:[]}` | Updated question data with its new revision |
+
+### Compact reads
+
+`read` also accepts `format: "compact"` and optional `ids: ["element-id"]`.
+It returns `elements` (IDs, text, geometry, container and connector endpoints)
+and the full `elementCount`, without `scene`. The version, sealed and pending
+flags retain their normal meaning. Unknown requested IDs fail with 404.
+
+`format: "changes"` requires `compareTo` and omits the scene, returning only
+the exact baseline-to-target changes. Full native reads remain the default.
+Images always capture the full addressed topic, even on a targeted read.
+
+### Questions and named paths
+
+A path is `{id, elementIds}`. A question is
+`{id,label,answer,elementIds?:[],pathIds?:[]}` with at least one highlight.
+Question reads preserve literal `elementIds`, add read-only
+`resolvedElementIds` (the literal IDs plus named path members) and explicit
+`missingElementIds` if later diagram edits removed references.
+Read-only projection fields are ignored on update, so changing an answer and
+writing it back cannot turn path members into permanent literal IDs.
+
+Updates replace only the supplied list (`paths` or `questions`) and validate
+the final combined state. Unknown paths/elements, duplicate IDs and stale
+`expectedRevision` fail without changing data. Previously referenced elements that were later removed remain explicitly
+missing without blocking unrelated question/answer edits. New references must
+name existing elements. Question revisions are separate
+from drawing versions: changing an answer does not edit or seal a diagram.
+Question data is sent on a topic's `questions` server-sent event, including on
+subscription, so connected views update without rebuilding or reloading.
+
+### Combined apply and proof
+
+`apply` requires a settled, sealed handoff. It rejects stale IDs or pending
+drafts, validates either a whole native batch or authoring actions, then applies
+and seals synchronously before rendering that exact version. See the
+[short edit loop](editing-cookbook.md#short-edit-loop) for action schemas.
+If image generation fails, the error includes `committed` with the successful
+sealed receipt. Retry the image only, never the successful batch.
 
 `scene` is `{elements:[...],files:{},appState:{viewBackgroundColor:"#ffffff"}}`.
 `image` is `{topicId,versionId,dataURL:"data:image/png;base64,...",width,height}`.
@@ -122,6 +166,11 @@ node scripts\whiteboard.mjs read --url "<printed-url>" --topic "<topicId>" --jso
 node scripts\whiteboard.mjs edit --url "<printed-url>" --topic "<topicId>" --input edit.json
 node scripts\whiteboard.mjs seal --url "<printed-url>" --topic "<topicId>" --json '{"expectedVersionId":"<returned-working-id>"}'
 node scripts\whiteboard.mjs snapshot --url "<printed-url>" --topic "<topicId>" --json '{"target":"<exact-seal>"}'
+node scripts\whiteboard.mjs inspect --url "<printed-url>" --topic "<topicId>" --ids "<element-id>"
+node scripts\whiteboard.mjs read --url "<printed-url>" --topic "<topicId>" --format changes --compare-to "<exact-seal>"
+node scripts\whiteboard.mjs apply --url "<printed-url>" --topic "<topicId>" --input batch.json --out proof.png
+node scripts\whiteboard.mjs questions --url "<printed-url>" --topic "<topicId>"
+node scripts\whiteboard.mjs set-questions --url "<printed-url>" --topic "<topicId>" --input questions-update.json
 ```
 
 `--input` reads UTF-8 JSON; `--json` accepts inline JSON. `--topic` must agree

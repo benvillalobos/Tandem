@@ -107,6 +107,7 @@ For a focused proof, build its expected output directory first:
 | Topic isolation and routing | `npm run build -- --outDir dist-topics` | `node scripts\prove-topics.mjs --out "<evidence-directory>"` |
 | Native restoration and real drafts | `npm run build -- --outDir dist-native-sync` | `node scripts\prove-native-sync.mjs --out "<evidence-directory>"` |
 | Native recipes, branches and UX | `npm run build -- --outDir dist-authoring` | `node scripts\prove-authoring.mjs --out "<evidence-directory>"` |
+| Live question data, named paths and answer panels | `npm run build -- --outDir dist-test` | `node scripts\prove-questions.mjs --out "<evidence-directory>"` |
 
 The synchronization proof distinguishes the installed native projection from
 authoritative scene/version data. Untouched mounts, view-only controls and

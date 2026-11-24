@@ -7,7 +7,12 @@ body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #293447; }
 .version { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35vw; color: #657185; }
 .topic-control { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .topic-control select { font: inherit; max-width: 160px; padding: 6px; border: 1px solid #bcc9da; border-radius: 6px; background: white; }
-.whiteboard > main { flex: 1; min-height: 250px; }
+.question-control { min-width: 0; }
+.question-control select { max-width: min(340px, 65vw); }
+.whiteboard > main { flex: 1; min-height: 250px; position: relative; }
+.question-answer { position: absolute; top: 16px; right: 16px; z-index: 5; width: min(340px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 16px; border: 1px solid #bcc9da; border-radius: 8px; background: #fffef9; box-shadow: 0 2px 10px #29344714; font-family: Excalifont, "Segoe UI", sans-serif; }
+.question-answer h2 { margin: 0; color: #1971c2; font-size: 20px; font-weight: normal; }
+.question-answer p { margin: 10px 0 0; font-size: 18px; line-height: 1.45; }
 .whiteboard > header button, .whiteboard > footer button { font: inherit; padding: 7px 12px; border: 1px solid #bcc9da; border-radius: 6px; background: white; cursor: pointer; }
 .whiteboard > header button { background: #2b507e; color: white; }
 .whiteboard > header button.secondary { background: white; color: #293447; }

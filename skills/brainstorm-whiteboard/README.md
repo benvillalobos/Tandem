@@ -94,6 +94,43 @@ The agent reads that exact seal and its factual changes, explains its
 interpretation in chat and preserves your input when refining. Sealing is not
 approval and does not trigger an agent automatically.
 
+## Questions and faster edits
+
+The **Question** dropdown highlights the relevant boxes and arrows without
+moving the camera. Its **Answer** panel opens separately over the canvas.
+**Show all** restores editing. These view changes never recolor saved drawings
+or change a seal.
+
+Questions and named highlight paths are runtime data, updated through
+`questions` and `set-questions`. Connected tabs receive updates immediately.
+There is no rebuild or reload for a new question, revised answer, or path.
+They remain in memory like the drawings; export data you need to keep.
+
+For agents, `inspect` returns a compact element index, `read --format changes`
+returns only the difference from an exact seal, and `apply` runs a guarded
+native/authoring batch, seals it and saves its matching PNG in one command.
+The [editing cookbook](references/editing-cookbook.md#short-edit-loop) gives
+the shortest workflow and the `addBranch` / `moveRow` helpers.
+
+### Open exported topics in a new instance
+
+For an explicitly exported directory with a `manifest.json` and checksummed
+Excalidraw files:
+
+```powershell
+node scripts\whiteboard.mjs serve --import "<backup-directory>"
+```
+
+This verifies the files and preserves topic names, topic IDs and native
+element IDs. It creates **new seals** in a **new service instance**; it does not
+reconstruct old seal history or add autosave. The original board stays running.
+Optional `--questions-file "<catalog.json>"` seeds a topic-ID-to-questions map
+from separately saved question data.
+`questions --url "<url>" --topic "<topicId>" --out "<guide.json>"` saves a
+topic's questions and named paths. Restore it with `serve --import
+"<backup-directory>" --guides-file "<guide.json>"`; this file may also contain
+an array of saved topic guides.
+
 ## Essential limits
 
 - **Memory only:** stopping or restarting the service loses every working

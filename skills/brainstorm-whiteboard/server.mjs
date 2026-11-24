@@ -5,6 +5,8 @@ import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTopics, DEFAULT_TOPIC_ID } from "./shared/topics.mjs";
 import { BoardError, isRecord } from "./shared/scene.mjs";
+import { createGuides } from "./shared/guides.mjs";
+import { authorActions } from "./shared/authoring.mjs";
 
 export const SERVICE = "optional-whiteboard/v1";
 const assets = fileURLToPath(new URL("./dist/", import.meta.url));
@@ -17,10 +19,19 @@ async function jsonBody(request) {
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
   catch { throw new BoardError(400, "A JSON request body is required."); }
 }
-export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
+export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTopics = [], initialQuestions = {}, initialGuides = [] } = {}) {
   assetsRoot = await realpath(assetsRoot);
   await readFile(resolve(assetsRoot, "index.html"));
-  const topics = createTopics(), board = topics.get().board, instanceId = randomUUID(), clients = new Map(), renderJobs = new Map();
+  const topics = createTopics(initialTopics), board = topics.get().board, guides = createGuides(), instanceId = randomUUID(), clients = new Map(), renderJobs = new Map();
+  for (const [topicId, questions] of Object.entries(initialQuestions)) {
+    const scene = topics.get(topicId).board.state().scene;
+    guides.update(topicId, { expectedRevision: guides.read(topicId, scene).revision, questions }, scene);
+  }
+  for (const guide of initialGuides) {
+    const scene = topics.get(guide.topicId).board.state().scene;
+    guides.update(guide.topicId, { expectedRevision: guides.read(guide.topicId, scene).revision, paths: guide.paths,
+      questions: guide.questions.map(({ id, label, answer, elementIds, pathIds }) => ({ id, label, answer, elementIds, pathIds })) }, scene);
+  }
   let url, renderer;
   const broadcast = (topicId) => {
     const data = `data: ${JSON.stringify(topics.state(topicId))}\n\n`;
@@ -34,7 +45,8 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
       if (!renderer) {
         renderer = import("@playwright/test").then(({ chromium }) => chromium.launch({ headless: true,
           ...(process.platform === "win32" ? { channel: process.env.WHITEBOARD_BROWSER_CHANNEL ?? "msedge" } :
-            process.env.WHITEBOARD_BROWSER_CHANNEL ? { channel: process.env.WHITEBOARD_BROWSER_CHANNEL } : {}) }));
+            process.env.WHITEBOARD_BROWSER_CHANNEL ? { channel: process.env.WHITEBOARD_BROWSER_CHANNEL } : {}) }))
+          .catch((error) => { renderer = undefined; throw error; });
       }
       page = await (await renderer).newPage();
       await page.goto(`${url}render?token=${token}`);
@@ -56,7 +68,7 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
     let path;
     try { path = new URL(request.url, url); }
     catch { json(response, 400, { error: "Invalid request URL." }); return; }
-    let requestedTopic;
+    let requestedTopic, committed;
     try {
       if (request.method === "GET" && path.pathname === "/health") {
         json(response, 200, { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: true, defaultTopicId: DEFAULT_TOPIC_ID }); return;
@@ -67,6 +79,7 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
         response.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
         response.write(`event: topics\ndata: ${JSON.stringify(topics.list())}\n\n`);
         response.write(`data: ${JSON.stringify(topics.state(topic.topicId))}\n\n`); clients.set(response, topic.topicId);
+        response.write(`event: questions\ndata: ${JSON.stringify(guides.read(topic.topicId, topic.board.state().scene))}\n\n`);
         request.on("close", () => clients.delete(response)); return;
       }
       if (path.pathname === "/topics" && ["GET", "POST"].includes(request.method)) {
@@ -82,7 +95,24 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
         if (!snapshot) throw new BoardError(404, "Render capture is unavailable.");
         json(response, 200, snapshot); return;
       }
-      if (request.method === "POST" && ["/read", "/edit", "/seal", "/snapshot"].includes(path.pathname)) {
+      if (path.pathname === "/questions" && ["GET", "POST"].includes(request.method)) {
+        if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
+        if (request.method === "GET") {
+          const topic = topics.get(path.searchParams.get("topicId") ?? DEFAULT_TOPIC_ID);
+          json(response, 200, guides.read(topic.topicId, topic.board.state().scene)); return;
+        }
+        if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
+        const body = await jsonBody(request);
+        if (!isRecord(body)) throw new BoardError(400, "A question update must be an object.");
+        const { topicId = DEFAULT_TOPIC_ID, ...input } = body;
+        requestedTopic = topics.get(topicId);
+        const result = guides.update(topicId, input, requestedTopic.board.state().scene);
+        for (const [client, selectedTopicId] of clients) if (selectedTopicId === topicId) {
+          client.write(`event: questions\ndata: ${JSON.stringify(result)}\n\n`);
+        }
+        json(response, 200, result); return;
+      }
+      if (request.method === "POST" && ["/read", "/edit", "/seal", "/snapshot", "/apply"].includes(path.pathname)) {
         if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
         if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
         const body = await jsonBody(request);
@@ -96,11 +126,32 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
             throw new BoardError(400, "Use snapshot({target?: 'latest' | exactSealedVersionId}).");
           }
           const captured = { topicId, topicName: requestedTopic.name, ...activeBoard.read(input) };
-          if (snapshotOnly || input.includeImage) captured.image = await image(captured);
+          if (snapshotOnly || input.includeImage) captured.image = await image({
+            ...captured, scene: activeBoard.read({ target: captured.versionId }).scene,
+          });
           json(response, 200, snapshotOnly ? {
             topicId, topicName: requestedTopic.name, versionId: captured.versionId,
             sealed: true, hasUnsealedChanges: captured.hasUnsealedChanges, image: captured.image,
           } : captured);
+        } else if (path.pathname === "/apply") {
+          if (Object.keys(input).some((key) => !["expectedVersionId", "operations", "actions", "includeImage"].includes(key)) ||
+              (input.operations === undefined) === (input.actions === undefined) ||
+              input.includeImage !== undefined && typeof input.includeImage !== "boolean") {
+            throw new BoardError(400, "Use expectedVersionId and either operations or authoring actions, with optional includeImage.");
+          }
+          const before = activeBoard.state();
+          if (before.versionId !== input.expectedVersionId || before.hasUnsealedChanges) {
+            throw new BoardError(409, "Read the next sealed handoff before applying a batch. No pending work was sealed.");
+          }
+          const operations = input.actions === undefined ? input.operations : authorActions(before.scene, input.actions);
+          const result = activeBoard.edit({ expectedVersionId: input.expectedVersionId, operations });
+          activeBoard.seal({ expectedVersionId: result.versionId });
+          committed = { topicId, versionId: result.versionId, sealed: true, effects: {
+            added: result.effects.added.length, changed: result.effects.changed.length, removed: result.effects.removed.length,
+          } };
+          broadcast(topicId);
+          const captured = { topicId, topicName: requestedTopic.name, ...activeBoard.read({ target: result.versionId }) };
+          json(response, 200, { ...committed, ...(input.includeImage === false ? {} : { image: await image(captured) }) });
         } else if (path.pathname === "/edit") {
           const result = activeBoard.edit(input); broadcast(topicId);
           json(response, 200, { topicId, topicName: requestedTopic.name, ...result });
@@ -120,14 +171,14 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets } = {}) {
     } catch (error) {
       const status = error.status ?? (error.code === "ENOENT" ? 404 : 500);
       if (status >= 500) console.error("Whiteboard request failed:", error);
-      json(response, status, { error: error.message, ...(status === 409 && requestedTopic
+      json(response, status, { error: error.message, ...(committed ? { committed } : {}), ...(status === 409 && requestedTopic
         ? { topicId: requestedTopic.topicId, versionId: requestedTopic.board.state().versionId } : {}) });
     }
   });
   await new Promise((done, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", done); });
   url = `http://127.0.0.1:${server.address().port}/`;
   return {
-    server, board, topics, info: { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: true, defaultTopicId: DEFAULT_TOPIC_ID },
+    server, board, topics, guides, info: { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: true, defaultTopicId: DEFAULT_TOPIC_ID },
     async close() {
       for (const [client] of clients) client.end();
       try { if (renderer) await (await renderer).close(); }

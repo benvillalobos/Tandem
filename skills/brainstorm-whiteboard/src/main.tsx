@@ -4,6 +4,8 @@ import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, restoreElement
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { canonicalScene, editorOperationsBetween, fingerprint, latestSealedEdit } from "../shared/scene.mjs";
+import { focusQuestionElements, parseQuestionCatalog } from "../shared/questions.mjs";
+import type { Question } from "../shared/questions.mjs";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 
@@ -44,6 +46,10 @@ function Whiteboard() {
   const boardRef = useRef<HTMLElement | null>(null);
   const [state, setState] = useState<State | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [questions, setQuestions] = useState<ReturnType<typeof parseQuestionCatalog>>(new Map());
+  const [questionId, setQuestionId] = useState("");
+  const [answerOpen, setAnswerOpen] = useState(false);
+  const questionFocus = useRef<Question | null>(null);
   const topicId = useRef("");
   const [creating, setCreating] = useState(false);
   const [interacting, setInteracting] = useState(false);
@@ -64,14 +70,18 @@ function Whiteboard() {
     if (next.topicId !== topicId.current) return;
     const changingTopic = !base.current || base.current.topicId !== next.topicId;
     const elements = nativeElements(next.scene);
+    if (questionFocus.current && !elements.some((element) => questionFocus.current!.elementIds.includes(element.id))) {
+      questionFocus.current = null; setQuestionId(""); setAnswerOpen(false);
+      setError("The focused elements were removed. Showing the full drawing.");
+    }
     base.current = next; displayedBase.current = canonicalScene({ elements }); local.current = displayedBase.current; setState(next);
     if (!apiRef.current) return;
     installing.current = true;
     const app = apiRef.current.getAppState();
-    apiRef.current.updateScene({ elements, appState: {
+    apiRef.current.updateScene({ elements: questionFocus.current ? focusQuestionElements(elements, questionFocus.current.elementIds) : elements, appState: {
       isLoading: false,
-      selectedElementIds: changingTopic ? {} : app.selectedElementIds,
-      selectedGroupIds: changingTopic ? {} : app.selectedGroupIds,
+      selectedElementIds: changingTopic || questionFocus.current ? {} : app.selectedElementIds,
+      selectedGroupIds: changingTopic || questionFocus.current ? {} : app.selectedGroupIds,
       editingGroupId: changingTopic ? null : app.editingGroupId,
       scrollX: changingTopic ? 0 : app.scrollX, scrollY: changingTopic ? 0 : app.scrollY,
       zoom: changingTopic ? { value: 1 as AppState["zoom"]["value"] } : app.zoom,
@@ -131,6 +141,22 @@ function Whiteboard() {
         try { setTopics(parseTopics(JSON.parse((event as MessageEvent<string>).data))); }
         catch (failure) { setError(String(failure)); }
       });
+      events.addEventListener("questions", (event) => {
+        if (stream.current !== events || subscribedTopicId !== topicId.current) return;
+        try {
+          const incoming: unknown = JSON.parse((event as MessageEvent<string>).data);
+          if (!incoming || typeof incoming !== "object" || !("topicId" in incoming) || incoming.topicId !== subscribedTopicId ||
+              !("questions" in incoming)) throw new Error("Invalid topic question data.");
+          const catalog = parseQuestionCatalog({ [subscribedTopicId]: incoming.questions });
+          setQuestions((previous) => new Map([...previous, ...catalog]));
+          if (questionFocus.current) {
+            const selected = catalog.get(subscribedTopicId)?.find((item) => item.id === questionFocus.current?.id);
+            questionFocus.current = selected ?? null;
+            if (!selected) { setQuestionId(""); setAnswerOpen(false); }
+            if (base.current) install(base.current);
+          }
+        } catch (failure) { setError(String(failure)); }
+      });
       events.onmessage = ({ data }) => {
         if (stream.current !== events || subscribedTopicId !== topicId.current) return;
         try {
@@ -170,7 +196,7 @@ function Whiteboard() {
 
   const changed = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
     setInteracting(Boolean(appState.editingTextElement || appState.multiElement || appState.isResizing || appState.isRotating));
-    if (installing.current || !base.current || !displayedBase.current) return;
+    if (questionFocus.current || installing.current || !base.current || !displayedBase.current) return;
     try {
       const scene = canonicalScene({ elements: elements.filter((element) => !element.isDeleted) });
       local.current = scene;
@@ -185,7 +211,7 @@ function Whiteboard() {
     }
   }, [flush]);
   function downloadLocal() {
-    const elements = apiRef.current?.getSceneElements() ?? [];
+    const elements = questionFocus.current && base.current ? nativeElements(base.current.scene) : apiRef.current?.getSceneElements() ?? [];
     const blob = new Blob([JSON.stringify({ type: "excalidraw", version: 2, elements, files: {} })], { type: "application/json" });
     const url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url; link.download = "whiteboard-local-copy.excalidraw"; link.click();
@@ -284,22 +310,36 @@ function Whiteboard() {
   }
   function canSwitchTopic() {
     const editor = apiRef.current;
-    if (!editor || !base.current || inFlight.current || installing.current || pending || blocked.current) return false;
+    const applyingEditableScene = installing.current && !questionFocus.current;
+    if (!editor || !base.current || inFlight.current || applyingEditableScene || pending || blocked.current) return false;
     const app = editor.getAppState();
     if (app.editingTextElement || app.multiElement || app.isResizing || app.isRotating) {
       setError("Finish the current canvas interaction before changing topics."); return false;
     }
     try {
-      if (fingerprint(canonicalScene({ elements: editor.getSceneElements() })) !== fingerprint(displayedBase.current)) {
+      if (!questionFocus.current && fingerprint(canonicalScene({ elements: editor.getSceneElements() })) !== fingerprint(displayedBase.current)) {
         setError("Wait for this topic's local edits to finish sending before changing topics."); return false;
       }
     } catch (failure) { setError(String(failure)); return false; }
     return true;
   }
+  function selectQuestion(nextQuestionId: string) {
+    if (!canSwitchTopic() || !base.current) return;
+    const question = questions.get(topicId.current)?.find((item) => item.id === nextQuestionId);
+    if (nextQuestionId && !question) { setError("This question is unavailable for the current topic."); return; }
+    if (question && !apiRef.current?.getSceneElements().some((element) => question.elementIds.includes(element.id))) {
+      setError("This question's elements are no longer in the drawing."); return;
+    }
+    questionFocus.current = question ?? null; setQuestionId(nextQuestionId); setAnswerOpen(!!question);
+    install(base.current);
+    setError(null);
+    setMessage(question ? "Question highlighted. Choose Show all to edit the drawing." : "Showing the full drawing. Content and versions are unchanged.");
+  }
   function selectTopic(nextTopicId: string) {
     if (!topics.some((topic) => topic.topicId === nextTopicId) || nextTopicId === topicId.current || !canSwitchTopic()) return;
     clearTimeout(timer.current);
     stream.current?.close(); stream.current = null;
+    questionFocus.current = null; setQuestionId(""); setAnswerOpen(false);
     topicId.current = nextTopicId;
     base.current = null; displayedBase.current = null; local.current = null; latest.current = null;
     setState(null); setError(null); setPending(false); setInteracting(false);
@@ -333,24 +373,40 @@ function Whiteboard() {
       }
     }
   }
+  const selectedQuestion = questions.get(state?.topicId ?? "")?.find((question) => question.id === questionId);
   return <div className="whiteboard">
     <header><strong>Brainstorm whiteboard</strong><span className="memory">Memory only</span>
       <label className="topic-control">Topic
         <select aria-label="Discussion topic" value={state?.topicId ?? topicId.current} disabled={!state || pending || conflict || creating || interacting}
           onChange={(event) => selectTopic(event.target.value)}>{topics.map((topic) => <option key={topic.topicId} value={topic.topicId}>{topic.name}</option>)}</select>
       </label>
+      <label className="topic-control question-control">Question
+        <select aria-label="Question" aria-describedby={questionId && answerOpen ? "question-answer-text" : undefined} value={questionId}
+          disabled={!state || !questions.get(state.topicId)?.length || pending || conflict || creating || interacting}
+          onChange={(event) => selectQuestion(event.target.value)}>
+          <option value="">Show all</option>
+          {(questions.get(state?.topicId ?? "") ?? []).map((question) => <option key={question.id} value={question.id}>{question.label}</option>)}
+        </select>
+      </label>
+      <button className="secondary" aria-expanded={answerOpen} aria-controls={selectedQuestion ? "question-answer-panel" : undefined}
+        disabled={!questionId} onClick={() => setAnswerOpen((open) => !open)}>Answer</button>
       <button className="secondary" onClick={() => void createTopic()} disabled={!state || pending || conflict || creating || interacting}>New topic</button>
       <span className="version" title={state?.versionId}>Working: {state?.versionId ?? "connecting"}</span>
       <span role="status">{conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." : state?.hasUnsealedChanges ? "Unsealed changes" : state ? "Sealed" : "Connecting"}</span>
       <button className="secondary" onClick={fitDiagram} disabled={!state}>Fit diagram</button>
-      <button className="secondary" onClick={() => void resetToLatest()} disabled={!state || pending || conflict || creating}>Reset to latest sealed</button>
+      <button className="secondary" onClick={() => void resetToLatest()} disabled={!state || pending || conflict || creating || !!questionId}>Reset to latest sealed</button>
       <button onClick={() => void seal()} disabled={!state || pending || conflict || creating}>Seal version</button>
     </header>
     <main ref={boardRef}><Excalidraw excalidrawAPI={captureApi} onChange={changed} aiEnabled={false} validateEmbeddable={false}
-      theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state} UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
-      <MainMenu><MainMenu.Item onSelect={downloadLocal}>Download explicit local copy</MainMenu.Item><MainMenu.DefaultItems.ClearCanvas /><MainMenu.DefaultItems.Help /></MainMenu>
-    </Excalidraw></main>
-    <footer role={error ? "alert" : undefined}>{error ?? message}
+      theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state || !!questionId} UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
+      <MainMenu><MainMenu.Item onSelect={downloadLocal}>Download explicit local copy</MainMenu.Item>{!questionId && <MainMenu.DefaultItems.ClearCanvas />}<MainMenu.DefaultItems.Help /></MainMenu>
+    </Excalidraw>
+      {selectedQuestion && <aside id="question-answer-panel" className="question-answer" hidden={!answerOpen} aria-labelledby="question-answer-heading">
+        <h2 id="question-answer-heading">Answer</h2>
+        <p id="question-answer-text">{selectedQuestion.answer}</p>
+      </aside>}
+    </main>
+    <footer id="whiteboard-message" role={error ? "alert" : undefined}>{error ?? message}
       {conflict && <><button onClick={downloadLocal}>Download local edits</button><button onClick={() => {
         if (!window.confirm("Discard this tab's local edits and load the authoritative working board?")) return;
         if (!latest.current) { setError("No current working state is available."); return; }

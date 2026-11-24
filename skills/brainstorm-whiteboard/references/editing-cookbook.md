@@ -1,5 +1,54 @@
 # Native editing cookbook
 
+## Short edit loop
+
+1. `inspect --url "<url>" --topic "<topicId>"` returns IDs, text, geometry,
+   connector endpoints, the exact sealed version and pending flag. Narrow with
+   repeated `--ids "<id>"`. Use `read` only when full native fields are needed.
+2. `apply --url "<url>" --topic "<topicId>" --input "<batch.json>" --out "<proof.png>"`
+   validates the whole batch, applies and seals it, and saves that exact seal's
+   full-topic PNG. It returns counts and a file path, not the scene or base64.
+3. Inspect the returned PNG. JSON validity is not visual review.
+
+`apply` requires a sealed handoff and refuses any newer pending work, including
+an expected ID for an unsealed draft. It accepts either `operations` (native)
+or `actions` (helpers), never both:
+
+```json
+{
+  "expectedVersionId": "<actual-sealed-id>",
+  "actions": [
+    { "type": "addBranch", "options": {
+      "fromId": "decision",
+      "branches": [
+        { "id": "editor", "text": "Reuse editor host" },
+        { "id": "standalone", "text": "Use standalone host" }
+      ]
+    } }
+  ]
+}
+```
+
+`addBranch` lays out boxes to the right of an existing node, with separate
+vertical outcomes, bound labels and explicit bound arrows. Node text style
+comes from the source node. It moves new branches down to avoid existing
+boxes and text, or fails if they cannot fit their source frame.
+Adjust `gap` and `spacing` when needed.
+
+`moveRow` takes explicit `nodeIds`, optional `annotationIds` for standalone
+captions, and `dx`/`dy`. It moves labels and connectors together without
+guessing which nearby objects belong to the row. Existing complex or
+undeclared arrows still need explicit edits; the helper does not flatten them.
+
+Other action types are `addBox`, `connect`, `rename` (`id`, `text`), `move`
+(`id`, `geometry`), and `remove` (`id`), each with an `options` object.
+
+If rendering fails **after** applying, the error includes `committed` with the
+new sealed ID. Do not repeat the edit. Request `snapshot` of that exact ID,
+using `--out "<proof.png>"`. Rendering errors do not undo a successful edit.
+Use `"includeImage":false` only for tests or work that deliberately has no
+visual handoff.
+
 Use this only when authoring/refining a useful visual. Chat remains
 self-contained; the human can originate a sketch and need not repeat it all
 in prose. These are sample drawings, not inferred project requirements.
