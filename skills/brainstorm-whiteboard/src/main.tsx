@@ -8,6 +8,7 @@ import { focusQuestionElements, parseQuestionCatalog } from "../shared/questions
 import type { Question } from "../shared/questions.mjs";
 import { DrawingToolbarToggle } from "./DrawingToolbarToggle.js";
 import { ReorderableDropdown } from "./ReorderableDropdown.js";
+import { TextLinkProjection, TextLinks } from "./TextLinks.js";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 
@@ -60,6 +61,7 @@ function Whiteboard() {
   const [drawingToolsCollapsed, setDrawingToolsCollapsed] = useState(false);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const boardRef = useRef<HTMLElement | null>(null);
+  const [textLinks] = useState(() => new TextLinkProjection());
   const moreRef = useRef<HTMLDetailsElement | null>(null);
   const sealRef = useRef<HTMLButtonElement | null>(null);
   const [state, setState] = useState<State | null>(null);
@@ -135,16 +137,17 @@ function Whiteboard() {
     if (!apiRef.current) return;
     installing.current = true;
     const app = apiRef.current.getAppState();
-    apiRef.current.updateScene({ elements: questionFocus.current ? focusQuestionElements(elements, questionFocus.current.elementIds) : elements, appState: {
+    const selectedElementIds = changingTopic || questionFocus.current ? {} : app.selectedElementIds;
+    apiRef.current.updateScene({ elements: textLinks.project(questionFocus.current ? focusQuestionElements(elements, questionFocus.current.elementIds) : elements, selectedElementIds), appState: {
       isLoading: false,
-      selectedElementIds: changingTopic || questionFocus.current ? {} : app.selectedElementIds,
+      selectedElementIds,
       selectedGroupIds: changingTopic || questionFocus.current ? {} : app.selectedGroupIds,
       editingGroupId: changingTopic ? null : app.editingGroupId,
       scrollX: changingTopic ? 0 : app.scrollX, scrollY: changingTopic ? 0 : app.scrollY,
       zoom: app.zoom,
     }, captureUpdate: CaptureUpdateAction.NEVER });
     requestAnimationFrame(() => { installing.current = false; });
-  }, []);
+  }, [textLinks]);
 
   const post = useCallback(async (operation: "read" | "edit" | "seal", input: object, targetTopicId: string) => {
     const response = await fetch(`/${operation}`, { method: "POST",
@@ -261,9 +264,10 @@ function Whiteboard() {
 
   const changed = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
     setInteracting(Boolean(appState.editingTextElement || appState.multiElement || appState.isResizing || appState.isRotating));
+    const restored = apiRef.current ? textLinks.update(apiRef.current, elements, appState) : elements;
     if (questionFocus.current || installing.current || !base.current || !displayedBase.current) return;
     try {
-      const scene = canonicalScene({ elements: elements.filter((element) => !element.isDeleted) });
+      const scene = canonicalScene({ elements: restored.filter((element) => !element.isDeleted) });
       local.current = scene;
       if (blocked.current) { setPending(false); return; }
       if (fingerprint(scene) === fingerprint(displayedBase.current) && !inFlight.current) {
@@ -274,9 +278,9 @@ function Whiteboard() {
     } catch (failure) {
       blocked.current = true; setConflict(true); setPending(false); setError(`${String(failure)}. Unsupported local content was not submitted or discarded.`);
     }
-  }, [flush]);
+  }, [flush, textLinks]);
   function downloadLocal() {
-    const elements = questionFocus.current && base.current ? nativeElements(base.current.scene) : apiRef.current?.getSceneElements() ?? [];
+    const elements = questionFocus.current && base.current ? nativeElements(base.current.scene) : textLinks.restore(apiRef.current?.getSceneElements() ?? []);
     const blob = new Blob([JSON.stringify({ type: "excalidraw", version: 2, elements, files: {} })], { type: "application/json" });
     const url = URL.createObjectURL(blob), link = document.createElement("a");
     link.href = url; link.download = "whiteboard-local-copy.excalidraw"; link.click();
@@ -306,7 +310,7 @@ function Whiteboard() {
   async function resetToLatest() {
     if (!base.current || !apiRef.current || pending || inFlight.current || blocked.current) return;
     const inspected = base.current;
-    const currentContent = () => canonicalScene({ elements: apiRef.current!.getSceneElements() });
+    const currentContent = () => canonicalScene({ elements: textLinks.restore(apiRef.current!.getSceneElements()) });
     const inspectedContent = fingerprint(currentContent());
     if (inspectedContent !== fingerprint(displayedBase.current)) {
       setError("Wait for this tab's edits to finish sending before resetting.");
@@ -383,7 +387,7 @@ function Whiteboard() {
       setError("Finish the current canvas interaction before changing topics."); return false;
     }
     try {
-      if (!questionFocus.current && fingerprint(canonicalScene({ elements: editor.getSceneElements() })) !== fingerprint(displayedBase.current)) {
+      if (!questionFocus.current && fingerprint(canonicalScene({ elements: textLinks.restore(editor.getSceneElements()) })) !== fingerprint(displayedBase.current)) {
         setError("Wait for this topic's local edits to finish sending before changing topics."); return false;
       }
     } catch (failure) { setError(String(failure)); return false; }
@@ -542,6 +546,7 @@ function Whiteboard() {
       theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state || !!questionId} UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
       <MainMenu><MainMenu.Item onSelect={downloadLocal}>Download explicit local copy</MainMenu.Item>{!questionId && <MainMenu.DefaultItems.ClearCanvas />}<MainMenu.DefaultItems.Help /></MainMenu>
     </Excalidraw>
+      <TextLinks api={api} projection={textLinks} />
       <DrawingToolbarToggle container={boardRef} collapsed={drawingToolsCollapsed} onToggle={() => setDrawingToolsCollapsed(value => !value)} />
       {selectedQuestion && <aside id="question-answer-panel" className="question-answer" hidden={!answerOpen} aria-labelledby="question-answer-heading">
         <h2 id="question-answer-heading">Answer</h2>

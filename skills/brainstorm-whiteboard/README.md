@@ -133,6 +133,11 @@ control. It hides the drawing tools while leaving **Expand drawing toolbar** and
 the lock available. It preserves the active tool, selection, zoom, and drawings.
 The collapsed state stays with the current browser tab across topic switches.
 
+Linked text is underlined instead of showing a separate external-link arrow.
+**Ctrl+click** (or **Command+click** on macOS) opens its destination directly.
+Plain clicks still select and edit the text. Keyboard users can focus a link and
+press Enter. This viewing layer leaves saved URLs, drafts and seals unchanged.
+
 Saved boards from before projects migrate into **Main project** without changing
 any topic, drawing, version, or question. The format is now version 2; older
 whiteboard builds must not write it. Drawings and questions remain scoped by stable

@@ -108,6 +108,7 @@ For a focused proof, build its expected output directory first:
 | Project ownership, goals, switching and draft guards | `npm run build -- --outDir dist-projects` | `node scripts\prove-projects.mjs --out "<evidence-directory>"` |
 | Project/topic drag and keyboard ordering, peers, failures and restart persistence | `npm run build -- --outDir dist-reorder` | `node scripts\prove-reorder.mjs --out "<evidence-directory>"` |
 | Drawing-toolbar collapse, native lock, focus and responsive layouts | `npm run build -- --outDir dist-toolbar` | `node scripts\prove-toolbar.mjs --out "<evidence-directory>"` |
+| Underlined text links, modifier navigation, native link edits and metadata preservation | `npm run build -- --outDir dist-links` | `node scripts\prove-text-links.mjs --out "<evidence-directory>"` |
 | Native restoration and real drafts | `npm run build -- --outDir dist-native-sync` | `node scripts\prove-native-sync.mjs --out "<evidence-directory>"` |
 | Native recipes, branches and UX | `npm run build -- --outDir dist-authoring` | `node scripts\prove-authoring.mjs --out "<evidence-directory>"` |
 | Live question data, named paths and answer panels | `npm run build -- --outDir dist-test` | `node scripts\prove-questions.mjs --out "<evidence-directory>"` |
@@ -120,6 +121,11 @@ must remain in the same coordinate basis.
 
 Catalogue updates in the editor come from the ordered server-sent events, not
 reorder HTTP responses, which may arrive after a newer peer update.
+
+Excalidraw paints link icons into its canvas, so text links use a view-only
+projection. Keep URLs available to the native selected-text link editor and
+restore projected URLs before comparing, submitting, resetting or downloading
+content. A viewing-only change must never clear a stored link.
 
 Native tests can verify bindings, stable IDs, immutable seals and preserved
 data, not semantic intent or visual quality. Inspect the exact sealed PNG

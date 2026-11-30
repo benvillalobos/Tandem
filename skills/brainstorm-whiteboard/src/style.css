@@ -42,6 +42,10 @@ body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #293447; }
 .more-actions > .memory { margin-top: 6px; }
 .more-menu > summary:focus-visible, .whiteboard > header button:focus-visible { outline: 2px solid #1971c2; outline-offset: 2px; }
 .whiteboard > main { flex: 1; min-height: 250px; position: relative; }
+.text-links { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+.text-link { position: absolute; display: block; color: transparent; text-decoration-line: underline; text-underline-offset: 0.12em; white-space: pre; pointer-events: none; }
+.text-links[data-modifier="true"] .text-link { pointer-events: auto; cursor: pointer; }
+.text-link:focus-visible { outline: 2px solid #1971c2; outline-offset: 3px; }
 .drawing-toolbar-toggle-slot { display: flex; align-items: center; }
 .excalidraw .drawing-toolbar-toggle { border-radius: var(--border-radius-md); color: var(--icon-fill-color); cursor: pointer; }
 .excalidraw .drawing-toolbar-toggle:hover { background: var(--button-hover-bg); }
