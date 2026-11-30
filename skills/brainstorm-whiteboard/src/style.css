@@ -2,16 +2,28 @@
 body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #293447; }
 .whiteboard { height: 100dvh; min-width: 320px; display: flex; flex-direction: column; }
 .whiteboard > header { padding: 8px 14px; background: #f5f3ed; border-bottom: 1px solid #deded7; font-size: 12px; }
-.whiteboard-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.whiteboard-toolbar { display: flex; align-items: flex-start; gap: 10px; }
+.toolbar-controls { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.toolbar-controls > * { flex-shrink: 0; max-width: 100%; }
 .whiteboard-title { font-size: 16px; }
 .memory { color: #9c4b14; font-size: 11px; }
 .version { overflow-wrap: anywhere; color: #657185; font-size: 11px; }
-.board-status { margin-left: auto; color: #657185; font-size: 11px; }
-.board-actions { display: flex; align-items: center; gap: 10px; }
+.board-status { flex: 0 0 18px; width: 18px; height: 18px; color: #657185; font-size: 11px; }
+.status-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.status-spinner { display: block; width: 18px; height: 18px; animation: board-spin 0.8s linear infinite; }
+.status-spinner circle { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 28 10; }
+.status-error { display: block; width: 18px; height: 18px; fill: none; stroke: #922f17; stroke-width: 2; stroke-linecap: round; }
+@keyframes board-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status-spinner { animation: none; } }
+.board-actions { flex: 0 0 auto; position: relative; display: flex; align-items: center; gap: 10px; }
+.seal-slot { display: grid; flex: 0 0 auto; }
+.seal-slot::before { content: "Seal version"; visibility: hidden; grid-area: 1 / 1; padding: 7px 12px; border: 1px solid transparent; white-space: nowrap; }
+.seal-slot > button { grid-area: 1 / 1; white-space: nowrap; }
+.board-actions[data-seal-overflow="true"] .seal-slot { position: absolute; visibility: hidden; pointer-events: none; }
 .topic-control { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .topic-control select { font: inherit; max-width: 160px; padding: 6px; border: 1px solid #bcc9da; border-radius: 6px; background: white; }
 .question-control { min-width: 0; }
-.question-control select { max-width: min(340px, 65vw); }
+.question-control select { max-width: min(340px, 65vw); min-width: 0; }
 .project-control { min-width: 0; }
 .project-control select { max-width: min(300px, 65vw); }
 .reorder-dropdown { position: relative; min-width: 0; }

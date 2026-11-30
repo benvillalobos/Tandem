@@ -106,6 +106,7 @@ For a focused proof, build its expected output directory first:
 | Exact whole-topic snapshots | `npm run build -- --outDir dist-controls` | `node scripts\prove-snapshot.mjs --out "<evidence-directory>"` |
 | Topic isolation and routing | `npm run build -- --outDir dist-topics` | `node scripts\prove-topics.mjs --out "<evidence-directory>"` |
 | Project ownership, goals, switching and draft guards | `npm run build -- --outDir dist-projects` | `node scripts\prove-projects.mjs --out "<evidence-directory>"` |
+| Header geometry while typing/saving and responsive Seal overflow | `npm run build -- --outDir dist-header` | `node scripts\prove-header.mjs --out "<evidence-directory>"` |
 | Project/topic drag and keyboard ordering, peers, failures and restart persistence | `npm run build -- --outDir dist-reorder` | `node scripts\prove-reorder.mjs --out "<evidence-directory>"` |
 | Drawing-toolbar collapse, native lock, focus and responsive layouts | `npm run build -- --outDir dist-toolbar` | `node scripts\prove-toolbar.mjs --out "<evidence-directory>"` |
 | Underlined text links, modifier navigation, native link edits and metadata preservation | `npm run build -- --outDir dist-links` | `node scripts\prove-text-links.mjs --out "<evidence-directory>"` |

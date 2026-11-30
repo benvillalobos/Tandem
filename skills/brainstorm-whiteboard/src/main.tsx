@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
@@ -65,6 +65,11 @@ function Whiteboard() {
   const [textLinks] = useState(() => new TextLinkProjection());
   const moreRef = useRef<HTMLDetailsElement | null>(null);
   const sealRef = useRef<HTMLButtonElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  const sealSlotRef = useRef<HTMLSpanElement | null>(null);
+  const [sealOverflow, setSealOverflow] = useState(true);
   const [state, setState] = useState<State | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -96,6 +101,27 @@ function Whiteboard() {
   const captureSeal = useCallback((button: HTMLButtonElement | null) => {
     if (!button && sealRef.current === document.activeElement) moreRef.current?.querySelector("summary")?.focus();
     sealRef.current = button;
+  }, []);
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current, controls = controlsRef.current, actions = actionsRef.current, slot = sealSlotRef.current;
+    if (!toolbar || !controls || !actions || !slot || !moreRef.current) return;
+    const measure = () => {
+      const gap = (element: HTMLElement) => parseFloat(getComputedStyle(element).columnGap) || 0;
+      const children = [...controls.children];
+      const controlWidth = children.reduce((width, child) => width + child.getBoundingClientRect().width, 0) +
+        Math.max(0, children.length - 1) * gap(controls);
+      const actionWidth = slot.getBoundingClientRect().width + moreRef.current!.getBoundingClientRect().width +
+        (actions.querySelector(".board-status")?.getBoundingClientRect().width ?? 0) + 2 * gap(actions);
+      const overflow = controlWidth + actionWidth + gap(toolbar) > toolbar.clientWidth;
+      if (actions.dataset.sealOverflow !== String(overflow) && sealRef.current === document.activeElement) {
+        moreRef.current?.querySelector("summary")?.focus();
+      }
+      setSealOverflow(overflow);
+    };
+    const observer = new ResizeObserver(measure);
+    for (const element of [toolbar, controls, slot, moreRef.current, ...controls.children]) observer.observe(element);
+    measure();
+    return () => observer.disconnect();
   }, []);
   function closeMore(restoreFocus = true) {
     const menu = moreRef.current;
@@ -498,9 +524,15 @@ function Whiteboard() {
   }
   const selectedProject = projects.find((project) => project.projectId === projectId);
   const selectedQuestion = questions.get(state?.topicId ?? "")?.find((question) => question.id === questionId);
+  const activity = conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." :
+    creating ? "Creating..." : ordering ? "Saving order..." : state ? "" : "Connecting";
+  const sealButton = state?.hasUnsealedChanges && <button ref={captureSeal}
+    onClick={() => sealOverflow ? moreAction(() => void seal()) : void seal()}
+    disabled={pending || conflict || creating || ordering}>Seal version</button>;
   return <div className="whiteboard">
     <header>
-      <div className="whiteboard-toolbar">
+      <div className="whiteboard-toolbar" ref={toolbarRef}>
+      <div className="toolbar-controls" ref={controlsRef}>
       <strong className="whiteboard-title">Whiteboard</strong>
       <div className="topic-control project-control">
         <ReorderableDropdown label="Project" value={projectId} items={projects.map(project => ({ id: project.projectId, name: project.name }))}
@@ -525,12 +557,18 @@ function Whiteboard() {
       </label>
       <button className="secondary" aria-expanded={answerOpen} aria-controls={selectedQuestion ? "question-answer-panel" : undefined}
         disabled={!questionId} onClick={() => setAnswerOpen((open) => !open)}>Answer</button>
-      <span className="board-status" role="status">{conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." : state ? "" : "Connecting"}</span>
-      <div className="board-actions">
-      {state?.hasUnsealedChanges && <button ref={captureSeal} onClick={() => void seal()} disabled={pending || conflict || creating || ordering}>Seal version</button>}
+      </div>
+      <div className="board-actions" ref={actionsRef} data-seal-overflow={sealOverflow}>
+      <span className="board-status" role="status" title={activity || undefined}>{activity && <>
+        <span className="status-text">{activity}</span>
+        {conflict ? <svg className="status-error" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 4v6m0 3v1" /></svg> :
+          <svg className="status-spinner" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6" /></svg>}
+      </>}</span>
+      <span className="seal-slot" ref={sealSlotRef}>{!sealOverflow && sealButton}</span>
       <details className="more-menu" ref={moreRef}>
         <summary aria-controls="whiteboard-more-actions">More</summary>
         <div id="whiteboard-more-actions" className="more-actions" role="group" aria-label="More actions">
+          {sealOverflow && sealButton}
           <button className="secondary" onClick={() => moreAction(() => void createItem("project"))} disabled={!state || pending || conflict || creating || interacting || ordering}>New project</button>
           <button className="secondary" onClick={() => moreAction(() => void createItem("topic"))} disabled={!state || pending || conflict || creating || interacting || ordering}>New topic</button>
           <button className="secondary" onClick={() => moreAction(fitDiagram)} disabled={!state}>Fit diagram</button>

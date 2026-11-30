@@ -123,6 +123,9 @@ and the storage/revision details. It overlays the canvas rather than growing the
 header. Escape or clicking outside closes it. **Seal version** appears immediately
 left of **More** only while the current topic has unsealed changes. Sealing hides
 the button and restores its keyboard focus to More; there is no redundant Sealed label.
+When the toolbar cannot fit it, **Seal version** moves inside **More** instead
+of adding a row. A fixed-size spinner shows saving without moving controls or
+the canvas. Save status remains available to screen readers and in its tooltip.
 **New project** asks for a name and goal and creates an empty Main topic.
 **New topic** belongs to the selected project. Switching projects preserves
 acknowledged drafts and seals, remembers the last topic in that tab, and keeps zoom.
