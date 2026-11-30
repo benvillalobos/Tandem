@@ -72,6 +72,35 @@ try {
     operations: edited.scene.elements.map((element) => ({ op: "add", element })) });
   await second("seal", { expectedVersionId: secondEdit.versionId });
   const selector = page.getByRole("combobox", { name: "Discussion topic" });
+  const emptyTextResponse = await fetch(new URL("/topics", owned.info.url), { method: "POST",
+    headers: { "Content-Type": "application/json", "x-whiteboard-instance": owned.info.instanceId },
+    body: JSON.stringify({ name: "Empty text draft" }) });
+  assert.equal(emptyTextResponse.status, 201);
+  const emptyTextTopic = await emptyTextResponse.json();
+  const emptyTextOperation = await connect(owned.info.url, emptyTextTopic.topicId);
+  const emptyTextBaseline = await emptyTextOperation("read");
+  await emptyTextOperation("edit", { expectedVersionId: emptyTextBaseline.versionId, operations: [
+    { op: "add", element: { id: "kept-text", type: "text", x: 100, y: 120, width: 400, height: 25,
+      text: "Keep the written draft", fontSize: 20, fontFamily: 5, lineHeight: 1.25 } },
+    { op: "add", element: { id: "empty-text", type: "text", x: 100, y: 220, width: 8, height: 25,
+      text: "", originalText: "", fontSize: 20, fontFamily: 5, lineHeight: 1.25, autoResize: true } },
+  ] });
+  const emptyTextDraft = owned.topics.state(emptyTextTopic.topicId);
+  await selectDropdown(selector, emptyTextTopic.topicId);
+  await expect(page.locator(".version")).toHaveAttribute("title", emptyTextDraft.versionId);
+  await expect(selector).toBeEnabled();
+  await expect(page.locator("#whiteboard-message[role=alert]")).toHaveCount(0);
+  await page.reload();
+  await expect(selector).toBeEnabled();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await selectDropdown(selector, emptyTextTopic.topicId);
+  await expect(page.locator(".version")).toHaveAttribute("title", emptyTextDraft.versionId);
+  await expect(selector).toBeEnabled();
+  await clickMoreAction(page, "Fit diagram");
+  assert.deepEqual(owned.topics.state(emptyTextTopic.topicId), emptyTextDraft,
+    "Loading and fitting native-deleted empty text must preserve the written draft and stored versions.");
+  assert.deepEqual((await emptyTextOperation("read", { target: emptyTextBaseline.versionId })).scene, emptyTextBaseline.scene);
+  assert.equal(requests.length, 0, "Restoring native-deleted empty text must not publish a repair edit.");
   await selectDropdown(selector, topic.topicId);
   await expect(page.locator(".version")).toHaveAttribute("title", secondEdit.versionId);
   await page.waitForTimeout(300);

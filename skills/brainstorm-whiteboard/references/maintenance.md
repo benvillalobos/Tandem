@@ -132,6 +132,10 @@ data, not semantic intent or visual quality. Inspect the exact sealed PNG
 according to the [visual authoring guide](visual-authoring.md); disclose when
 image tools cannot perform that review.
 
+Native restoration marks empty text as deleted. Exclude these tombstones from
+the editor projection before canonical validation, without rewriting the saved
+draft or its seals.
+
 To serve an explicit development build:
 
 ```powershell

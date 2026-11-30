@@ -52,6 +52,7 @@ const nativeElements = (scene: Scene) => {
   const elements = scene.elements as readonly ExcalidrawElement[];
   const zeroStroke = new Set(elements.filter((element) => element.strokeWidth === 0).map((element) => element.id));
   return restoreElements(elements, null, { repairBindings: true })
+    .filter((element) => !element.isDeleted)
     .map((element) => zeroStroke.has(element.id) ? { ...element, strokeWidth: 0 } : element);
 };
 const editorScene = (scene: Scene) => canonicalScene({ elements: nativeElements(scene) });
