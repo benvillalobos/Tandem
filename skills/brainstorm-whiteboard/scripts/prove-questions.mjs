@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { startWhiteboard } from "../server.mjs";
-import { flowElements } from "./example.mjs";
+import { flowElements, selectDropdown } from "./example.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" } } });
 if (values.out) await mkdir(values.out, { recursive: true });
@@ -46,9 +46,9 @@ try {
   const topics = page.getByRole("combobox", { name: "Discussion topic" });
   const questions = page.getByRole("combobox", { name: "Question", exact: true });
   await expect(topics).toBeEnabled();
-  await topics.selectOption(topic.topicId);
+  await selectDropdown(topics, topic.topicId);
   await expect(questions).toBeEnabled();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const before = board.state();
   const pixels = () => page.evaluate(() => {
     const source = document.querySelector("canvas.excalidraw__canvas.static");
@@ -136,7 +136,7 @@ try {
   await questions.selectOption("");
   await expect(page.getByRole("button", { name: "Reset zoom", exact: true })).toHaveText(zoomBeforeReset);
   await expect(answer).toBeHidden();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   assert.equal(board.state().scene.elements.find((element) => element.id === "node-2").backgroundColor, "#fff5e5");
   assert.equal(edits.length, 0, "Resetting the view must not publish the projected colors.");
 
@@ -146,16 +146,16 @@ try {
   await page.locator("textarea.excalidraw-wysiwyg").fill("Still editable");
   await page.keyboard.press("Escape");
   await expect.poll(() => board.state().scene.elements.some((element) => element.text === "Still editable")).toBe(true);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Seal version", exact: true }).click();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const finalVersion = board.state().versionId;
   await questions.selectOption("two-windows");
-  await topics.selectOption(other.topicId);
+  await selectDropdown(topics, other.topicId);
   await expect(questions).toHaveValue("");
   await expect(questions).toBeDisabled();
   await expect(answer).toBeHidden();
-  await topics.selectOption(topic.topicId);
+  await selectDropdown(topics, topic.topicId);
   await expect(questions).toBeEnabled();
   await expect(questions).toHaveValue("");
   assert.equal(board.state().versionId, finalVersion);

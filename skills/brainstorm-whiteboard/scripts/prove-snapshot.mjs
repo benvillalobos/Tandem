@@ -42,7 +42,7 @@ try {
     ...(process.platform === "win32" ? { channel: process.env.WHITEBOARD_BROWSER_CHANNEL ?? "msedge" } : {}) });
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
   await page.goto(owned.info.url);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const canvas = await page.locator("canvas.interactive").boundingBox();
   await page.mouse.click(canvas.x + 180, canvas.y + 250);
   await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible();

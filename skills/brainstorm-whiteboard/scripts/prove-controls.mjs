@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { startWhiteboard } from "../server.mjs";
-import { connect, flowElements } from "./example.mjs";
+import { clickMoreAction, connect, flowElements } from "./example.mjs";
 import { fingerprint } from "../shared/scene.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" } } });
@@ -27,18 +27,17 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   const ready = async () => {
     await expect(page.locator(".version")).toHaveAttribute("title", owned.board.state().versionId);
-    await expect(page.getByRole("button", { name: "Reset to latest sealed", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Reset to latest sealed", exact: true, includeHidden: true })).toBeEnabled();
   };
-  const reset = page.getByRole("button", { name: "Reset to latest sealed", exact: true });
-  const fit = page.getByRole("button", { name: "Fit diagram", exact: true });
+  const reset = page.getByRole("button", { name: "Reset to latest sealed", exact: true, includeHidden: true });
   const canvas = page.locator("canvas.interactive");
   await page.goto(owned.info.url);
   await ready();
   const empty = owned.board.state();
-  await fit.click();
+  await clickMoreAction(page, "Fit diagram");
   await expect(page.locator(".whiteboard > footer")).toContainText("empty");
   assert.deepEqual(owned.board.state(), empty);
-  await reset.click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await ready();
   assert.deepEqual(owned.board.state(), empty);
   await operation("edit", { expectedVersionId: empty.versionId, operations: [{
@@ -49,7 +48,7 @@ try {
     assert.match(dialog.message(), /Discard unsealed changes/);
     await dialog.accept();
   });
-  await reset.click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await expect.poll(() => owned.board.state().scene.elements.length).toBe(0);
   await ready();
   assert.notEqual(owned.board.state().versionId, empty.versionId);
@@ -69,12 +68,12 @@ try {
   const beforeCancel = owned.board.state();
   const beforeView = await page.locator("canvas.static").screenshot();
   page.once("dialog", (dialog) => dialog.dismiss());
-  await reset.click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await ready();
   assert.deepEqual(owned.board.state(), beforeCancel);
   assert.deepEqual(await page.locator("canvas.static").screenshot(), beforeView);
   page.once("dialog", (dialog) => dialog.accept());
-  await reset.click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await expect.poll(() => fingerprint(owned.board.state().scene)).toBe(fingerprint(v1.scene));
   await ready();
   const restored = owned.board.state();
@@ -84,7 +83,7 @@ try {
   assert.equal(restored.latestSealedVersionId, v1.versionId);
   assert.equal(restored.sealedCount, beforeCancel.sealedCount);
   assert.deepEqual((await operation("read", { target: v1.versionId })).scene, v1.scene);
-  await reset.click(); await ready();
+  await clickMoreAction(page, "Reset to latest sealed"); await ready();
   assert.equal(owned.board.state().versionId, restored.versionId);
 
   await operation("seal", { expectedVersionId: restored.versionId });
@@ -99,7 +98,7 @@ try {
     await route.continue();
   });
   page.once("dialog", (dialog) => dialog.accept());
-  const resetting = reset.click();
+  const resetting = clickMoreAction(page, "Reset to latest sealed");
   await expect.poll(() => intercepted).toBe(true);
   await operation("seal", { expectedVersionId: laterDraft.versionId });
   const peerSealed = owned.board.state();
@@ -119,7 +118,7 @@ try {
     duringConfirm = owned.board.state();
     await dialog.accept();
   });
-  await reset.click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await expect(page.getByRole("alert")).toContainText("Working version changed");
   await ready();
   assert.deepEqual(owned.board.state(), duringConfirm);
@@ -175,7 +174,7 @@ try {
       }));
     });
   }
-  await fit.click();
+  await clickMoreAction(page, "Fit diagram");
   await expect.poll(async () => (await pixels()).left.count).toBeGreaterThan(100);
   const firstFit = await pixels();
   await page.getByRole("radio", { name: "Selection", exact: true }).locator("..").click();
@@ -183,7 +182,7 @@ try {
   await page.mouse.click(selectionBox.x + (firstFit.left.x1 + firstFit.left.x2) / 2,
     selectionBox.y + (firstFit.left.y1 + firstFit.left.y2) / 2);
   await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
-  await fit.click();
+  await clickMoreAction(page, "Fit diagram");
   await expect.poll(async () => (await pixels()).right.count).toBeGreaterThan(100);
   await page.waitForTimeout(100);
   const fitted = await pixels();
@@ -197,7 +196,8 @@ try {
   assert.deepEqual(owned.board.state(), beforeFit);
   assert.deepEqual((await operation("read", { target: wide.versionId })).scene, wide.scene);
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const name of ["Fit diagram", "Reset to latest sealed", "Seal version"]) {
+  await page.locator(".more-menu > summary").click();
+  for (const name of ["Fit diagram", "Reset to latest sealed"]) {
     const bounds = await page.getByRole("button", { name, exact: true }).boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 360, `Header overflows at ${name}.`);
   }

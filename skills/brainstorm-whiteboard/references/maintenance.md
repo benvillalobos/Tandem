@@ -105,6 +105,9 @@ For a focused proof, build its expected output directory first:
 | Reset/Fit and conflicts | `npm run build -- --outDir dist-controls` | `node scripts\prove-controls.mjs --out "<evidence-directory>"` |
 | Exact whole-topic snapshots | `npm run build -- --outDir dist-controls` | `node scripts\prove-snapshot.mjs --out "<evidence-directory>"` |
 | Topic isolation and routing | `npm run build -- --outDir dist-topics` | `node scripts\prove-topics.mjs --out "<evidence-directory>"` |
+| Project ownership, goals, switching and draft guards | `npm run build -- --outDir dist-projects` | `node scripts\prove-projects.mjs --out "<evidence-directory>"` |
+| Project/topic drag and keyboard ordering, peers, failures and restart persistence | `npm run build -- --outDir dist-reorder` | `node scripts\prove-reorder.mjs --out "<evidence-directory>"` |
+| Drawing-toolbar collapse, native lock, focus and responsive layouts | `npm run build -- --outDir dist-toolbar` | `node scripts\prove-toolbar.mjs --out "<evidence-directory>"` |
 | Native restoration and real drafts | `npm run build -- --outDir dist-native-sync` | `node scripts\prove-native-sync.mjs --out "<evidence-directory>"` |
 | Native recipes, branches and UX | `npm run build -- --outDir dist-authoring` | `node scripts\prove-authoring.mjs --out "<evidence-directory>"` |
 | Live question data, named paths and answer panels | `npm run build -- --outDir dist-test` | `node scripts\prove-questions.mjs --out "<evidence-directory>"` |
@@ -114,6 +117,9 @@ authoritative scene/version data. Untouched mounts, view-only controls and
 remote updates must not publish restoration as edits; real human geometry,
 stroke and ink must still produce protected drafts. Path origins and points
 must remain in the same coordinate basis.
+
+Catalogue updates in the editor come from the ordered server-sent events, not
+reorder HTTP responses, which may arrive after a newer peer update.
 
 Native tests can verify bindings, stable IDs, immutable seals and preserved
 data, not semantic intent or visual quality. Inspect the exact sealed PNG

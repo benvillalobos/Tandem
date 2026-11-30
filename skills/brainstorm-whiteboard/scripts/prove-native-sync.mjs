@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { startWhiteboard } from "../server.mjs";
-import { connect } from "./example.mjs";
+import { clickMoreAction, connect, selectDropdown } from "./example.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" } } });
 if (!values.out) throw new Error("Provide --out for this isolated native reconciliation proof.");
@@ -44,7 +44,7 @@ try {
     return page;
   }
   const page = await open();
-  await page.getByRole("button", { name: "Fit diagram", exact: true }).click();
+  await clickMoreAction(page, "Fit diagram");
   await page.setViewportSize({ width: 1120, height: 910 });
   await page.waitForTimeout(500);
   assert.equal(requests.length, 0, "Mount/fonts/view-only fit/resize must not publish native normalization.");
@@ -72,18 +72,18 @@ try {
     operations: edited.scene.elements.map((element) => ({ op: "add", element })) });
   await second("seal", { expectedVersionId: secondEdit.versionId });
   const selector = page.getByRole("combobox", { name: "Discussion topic" });
-  await selector.selectOption(topic.topicId);
+  await selectDropdown(selector, topic.topicId);
   await expect(page.locator(".version")).toHaveAttribute("title", secondEdit.versionId);
   await page.waitForTimeout(300);
   assert.equal(requests.length, 0, "Switching topics must not submit another page's native projection.");
   assert.equal((await second("read")).hasUnsealedChanges, false);
   const addressed = await operation("snapshot", { target: update.versionId });
   assert.equal(addressed.topicId, "default", "A selected human topic must not redirect an exact agent snapshot.");
-  await selector.selectOption("default");
+  await selectDropdown(selector, "default");
   await expect(page.locator(".version")).toHaveAttribute("title", update.versionId);
   assert.equal(owned.topics.state("default").versionId, update.versionId);
-  await page.getByRole("button", { name: "Reset to latest sealed", exact: true }).click();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await clickMoreAction(page, "Reset to latest sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   assert.equal(owned.topics.state("default").versionId, update.versionId, "No-op reset compares authoritative content, not the native projection.");
 
   const peer = await open(), box = await peer.locator("canvas.interactive").boundingBox();
@@ -113,7 +113,7 @@ try {
   state = owned.topics.state("default");
   assert.equal(state.hasUnsealedChanges, true, "Real human geometry/stroke/ink must remain unsealed until explicit handoff.");
   await peer.getByRole("button", { name: "Seal version", exact: true }).click();
-  await expect(peer.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(peer.getByRole("status", { exact: true })).toBeEmpty();
   const human = await operation("read", { compareTo: update.versionId, includeImage: true });
   assert.ok(human.changes.changed.some(({ id, fields }) => id === "fill-only" && fields.some(({ path }) => path === "strokeWidth")));
   assert.equal(human.changes.added.filter(({ type }) => type === "freedraw").length, 1);

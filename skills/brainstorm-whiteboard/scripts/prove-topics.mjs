@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { startWhiteboard } from "../server.mjs";
-import { connect, flowElements } from "./example.mjs";
+import { clickMoreAction, connect, dropdownItems, flowElements, selectDropdown } from "./example.mjs";
 import { canonicalScene, fingerprint } from "../shared/scene.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" } } });
@@ -29,15 +29,15 @@ try {
   await page.goto(owned.info.url);
   const selector = page.getByRole("combobox", { name: "Discussion topic" });
   const ready = async (id) => {
-    await expect(selector).toHaveValue(id);
+    await expect(selector).toHaveAttribute("data-value", id);
     await expect(page.locator(".version")).toHaveAttribute("title", owned.topics.state(id).versionId);
     await expect(selector).toBeEnabled();
   };
   await ready("default");
   page.once("dialog", (dialog) => dialog.accept("Architecture"));
-  await page.getByRole("button", { name: "New topic", exact: true }).click();
-  await expect(selector.locator("option", { hasText: "Architecture" })).toHaveCount(1);
-  await expect(selector).toHaveValue("default");
+  await clickMoreAction(page, "New topic");
+  await expect(dropdownItems(selector).filter({ hasText: "Architecture" })).toHaveCount(1);
+  await expect(selector).toHaveAttribute("data-value", "default");
   const a = owned.topics.list().topics.find((topic) => topic.name === "Architecture");
   const { stdout } = await promisify(execFile)(process.execPath, [
     fileURLToPath(new URL("./whiteboard.mjs", import.meta.url)), "create-topic", "--url", owned.info.url,
@@ -48,7 +48,7 @@ try {
     fileURLToPath(new URL("./whiteboard.mjs", import.meta.url)), "topics", "--url", owned.info.url,
   ], { encoding: "utf8", timeout: 10_000 });
   assert.equal(JSON.parse(listed.stdout).topics.length, 3);
-  await expect(selector.locator("option", { hasText: "Branching flow" })).toHaveCount(1);
+  await expect(dropdownItems(selector).filter({ hasText: "Branching flow" })).toHaveCount(1);
   const opA = await connect(owned.info.url, a.topicId), opB = await connect(owned.info.url, b.topicId);
   const baselineA = await opA("read"), baselineB = await opB("read");
   const drawA = await opA("edit", { expectedVersionId: baselineA.versionId,
@@ -64,7 +64,7 @@ try {
   await opB("seal", { expectedVersionId: drawB.versionId });
   const v1B = await opB("read");
   const bBefore = owned.topics.state(b.topicId);
-  await selector.selectOption(a.topicId); await ready(a.topicId);
+  await selectDropdown(selector, a.topicId); await ready(a.topicId);
   assert.equal((await defaultOperation("read")).topicId, "default");
   assert.deepEqual(owned.board.state(), defaultBefore);
   const canvas = page.locator("canvas.interactive");
@@ -80,13 +80,13 @@ try {
   assert.equal((await opA("read")).versionId, v1A.versionId);
   assert.equal((await opA("read")).hasUnsealedChanges, true);
   assert.equal((await opB("read")).hasUnsealedChanges, false);
-  await selector.selectOption(b.topicId); await ready(b.topicId);
+  await selectDropdown(selector, b.topicId); await ready(b.topicId);
   assert.deepEqual(owned.topics.state(b.topicId), bBefore);
-  await selector.selectOption(a.topicId); await ready(a.topicId);
+  await selectDropdown(selector, a.topicId); await ready(a.topicId);
   assert.deepEqual(owned.topics.state(a.topicId), draftA);
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Seal version", exact: true }).click();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const v2A = await opA("read", { compareTo: v1A.versionId });
   assert.equal(v2A.topicId, a.topicId);
   assert.equal(v2A.versionId, draftA.versionId);
@@ -107,11 +107,11 @@ try {
   await evidence("topic-A-diff.json", v2A);
 
   // An explicit A API edit must not follow the human's selection of B.
-  await selector.selectOption(b.topicId); await ready(b.topicId);
+  await selectDropdown(selector, b.topicId); await ready(b.topicId);
   const aLater = await opA("edit", { expectedVersionId: v2A.versionId,
     operations: [{ op: "update", id: "node-1", set: { backgroundColor: "#a5d8ff" } }] });
   await page.waitForTimeout(100);
-  await expect(selector).toHaveValue(b.topicId);
+  await expect(selector).toHaveAttribute("data-value", b.topicId);
   await expect(page.locator(".version")).toHaveAttribute("title", v1B.versionId);
   assert.deepEqual(owned.topics.state(b.topicId), bBefore);
   assert.equal((await opA("snapshot")).versionId, v2A.versionId);
@@ -130,13 +130,13 @@ try {
   await ready(b.topicId);
   const beforeResetA = owned.topics.state(a.topicId);
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Reset to latest sealed", exact: true }).click();
+  await clickMoreAction(page, "Reset to latest sealed");
   await expect.poll(() => fingerprint(owned.topics.state(b.topicId).scene)).toBe(fingerprint(v1B.scene));
   await ready(b.topicId);
   assert.deepEqual(owned.topics.state(a.topicId), beforeResetA);
   assert.equal(owned.topics.state(b.topicId).hasUnsealedChanges, true);
   const beforeFitA = owned.topics.state(a.topicId), beforeFitB = owned.topics.state(b.topicId);
-  await page.getByRole("button", { name: "Fit diagram", exact: true }).click();
+  await clickMoreAction(page, "Fit diagram");
   await page.waitForTimeout(100);
   assert.deepEqual(owned.topics.state(a.topicId), beforeFitA);
   assert.deepEqual(owned.topics.state(b.topicId), beforeFitB);
@@ -152,7 +152,8 @@ try {
   if (out) await page.screenshot({ path: join(out, "selected-topic-B.png") });
 
   // The pending UI request is explicitly scoped to A and switching is held until acknowledgement.
-  await selector.selectOption(a.topicId); await ready(a.topicId);
+  await page.getByRole("button", { name: "Reset zoom", exact: true }).click();
+  await selectDropdown(selector, a.topicId); await ready(a.topicId);
   let intercepted = false, release, sentTopicId;
   const gate = new Promise((done) => { release = done; releases.push(done); });
   await page.route("**/edit", async (route) => {
@@ -167,15 +168,15 @@ try {
   await expect.poll(() => intercepted).toBe(true);
   assert.equal(sentTopicId, a.topicId);
   await expect(selector).toBeDisabled();
-  await expect(page.getByRole("button", { name: "New topic", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "New topic", exact: true, includeHidden: true })).toBeDisabled();
   assert.equal(owned.topics.state(a.topicId).versionId, aLater.versionId);
   const bDuringARequest = owned.topics.state(b.topicId);
   release();
   await expect.poll(() => owned.topics.state(a.topicId).scene.elements.find((element) => element.id === "label-2").text).toBe("A queued edit");
   await ready(a.topicId); await page.unroute("**/edit");
-  await selector.selectOption(b.topicId); await ready(b.topicId);
+  await selectDropdown(selector, b.topicId); await ready(b.topicId);
   assert.deepEqual(owned.topics.state(b.topicId), bDuringARequest);
-  await selector.selectOption(a.topicId); await ready(a.topicId);
+  await selectDropdown(selector, a.topicId); await ready(a.topicId);
   assert.equal(owned.topics.state(a.topicId).scene.elements.find((element) => element.id === "label-2").text, "A queued edit");
 
   // Conflicted unsent input cannot disappear behind a topic switch either.
@@ -193,7 +194,7 @@ try {
   continueConflict();
   await expect(page.getByRole("status", { exact: true })).toHaveText("Local conflict");
   await expect(selector).toBeDisabled();
-  await expect(page.getByRole("button", { name: "New topic", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "New topic", exact: true, includeHidden: true })).toBeDisabled();
   const pendingExport = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download local edits", exact: true }).click();
   const pendingCopy = JSON.parse(await readFile(await (await pendingExport).path(), "utf8"));

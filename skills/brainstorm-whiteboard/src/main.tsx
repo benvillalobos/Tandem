@@ -6,11 +6,14 @@ import type { AppState, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/t
 import { canonicalScene, editorOperationsBetween, fingerprint, latestSealedEdit } from "../shared/scene.mjs";
 import { focusQuestionElements, parseQuestionCatalog } from "../shared/questions.mjs";
 import type { Question } from "../shared/questions.mjs";
+import { DrawingToolbarToggle } from "./DrawingToolbarToggle.js";
+import { ReorderableDropdown } from "./ReorderableDropdown.js";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 
 type Scene = ReturnType<typeof canonicalScene>;
-type Topic = { topicId: string; name: string };
+type Topic = { topicId: string; projectId: string; name: string };
+type Project = { projectId: string; name: string; goal: string; defaultTopicId: string };
 type State = { topicId: string; topicName: string; versionId: string; scene: Scene; latestSealedVersionId: string; hasUnsealedChanges: boolean; sealedCount: number };
 type Result = State & { error?: string; sealed?: boolean };
 type RenderResult = { topicId?: string; versionId?: string; dataURL?: string; width?: number; height?: number; error?: string };
@@ -27,8 +30,20 @@ function parseTopics(value: unknown): Topic[] {
   if (!value || typeof value !== "object" || !("topics" in value) || !Array.isArray(value.topics)) throw new Error("Invalid topic list.");
   return value.topics.map((topic: unknown) => {
     if (!topic || typeof topic !== "object" || !("topicId" in topic) || typeof topic.topicId !== "string" ||
+        !("projectId" in topic) || typeof topic.projectId !== "string" ||
         !("name" in topic) || typeof topic.name !== "string") throw new Error("Invalid topic identity.");
-    return { topicId: topic.topicId, name: topic.name };
+    return { topicId: topic.topicId, projectId: topic.projectId, name: topic.name };
+  });
+}
+function parseProjects(value: unknown): Project[] {
+  if (!value || typeof value !== "object" || !("projects" in value) || !Array.isArray(value.projects)) throw new Error("Invalid project list.");
+  return value.projects.map((project: unknown) => {
+    if (!project || typeof project !== "object" ||
+        !("projectId" in project) || typeof project.projectId !== "string" ||
+        !("name" in project) || typeof project.name !== "string" ||
+        !("goal" in project) || typeof project.goal !== "string" ||
+        !("defaultTopicId" in project) || typeof project.defaultTopicId !== "string") throw new Error("Invalid project identity or goal.");
+    return { projectId: project.projectId, name: project.name, goal: project.goal, defaultTopicId: project.defaultTopicId };
   });
 }
 const nativeElements = (scene: Scene) => {
@@ -42,18 +57,27 @@ const editorScene = (scene: Scene) => canonicalScene({ elements: nativeElements(
 
 function Whiteboard() {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const [drawingToolsCollapsed, setDrawingToolsCollapsed] = useState(false);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const boardRef = useRef<HTMLElement | null>(null);
+  const moreRef = useRef<HTMLDetailsElement | null>(null);
+  const sealRef = useRef<HTMLButtonElement | null>(null);
   const [state, setState] = useState<State | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const projectTopics = useRef(new Map<string, string>());
+  const [memoryOnly, setMemoryOnly] = useState(true);
   const [questions, setQuestions] = useState<ReturnType<typeof parseQuestionCatalog>>(new Map());
   const [questionId, setQuestionId] = useState("");
   const [answerOpen, setAnswerOpen] = useState(false);
   const questionFocus = useRef<Question | null>(null);
   const topicId = useRef("");
   const [creating, setCreating] = useState(false);
+  const [ordering, setOrdering] = useState(false);
+  const orderingRef = useRef(false);
   const [interacting, setInteracting] = useState(false);
-  const [message, setMessage] = useState("Connecting to the memory-only board...");
+  const [message, setMessage] = useState("Connecting to the whiteboard...");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -66,6 +90,39 @@ function Whiteboard() {
   const resubscribe = useRef<() => void>(() => {});
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const captureApi = useCallback((value: ExcalidrawImperativeAPI) => { apiRef.current = value; setApi(value); }, []);
+  const captureSeal = useCallback((button: HTMLButtonElement | null) => {
+    if (!button && sealRef.current === document.activeElement) moreRef.current?.querySelector("summary")?.focus();
+    sealRef.current = button;
+  }, []);
+  function closeMore(restoreFocus = true) {
+    const menu = moreRef.current;
+    if (!menu?.open) return;
+    if (restoreFocus) menu.querySelector("summary")?.focus();
+    menu.open = false;
+  }
+  function moreAction(action: () => void) {
+    closeMore();
+    action();
+  }
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      const menu = moreRef.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
+        closeMore(menu.contains(document.activeElement));
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && moreRef.current?.open) {
+        event.preventDefault(); event.stopPropagation(); closeMore();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, []);
   const install = useCallback((next: State) => {
     if (next.topicId !== topicId.current) return;
     const changingTopic = !base.current || base.current.topicId !== next.topicId;
@@ -84,7 +141,7 @@ function Whiteboard() {
       selectedGroupIds: changingTopic || questionFocus.current ? {} : app.selectedGroupIds,
       editingGroupId: changingTopic ? null : app.editingGroupId,
       scrollX: changingTopic ? 0 : app.scrollX, scrollY: changingTopic ? 0 : app.scrollY,
-      zoom: changingTopic ? { value: 1 as AppState["zoom"]["value"] } : app.zoom,
+      zoom: app.zoom,
     }, captureUpdate: CaptureUpdateAction.NEVER });
     requestAnimationFrame(() => { installing.current = false; });
   }, []);
@@ -127,8 +184,11 @@ function Whiteboard() {
     let disposed = false;
     void fetch("/health").then(async (response) => {
       const health = await response.json();
-      if (health.service !== "optional-whiteboard/v1" || typeof health.defaultTopicId !== "string") throw new Error("Wrong whiteboard service or missing topic support.");
+      if (health.service !== "optional-whiteboard/v1" || typeof health.defaultTopicId !== "string" ||
+          typeof health.defaultProjectId !== "string") throw new Error("Wrong whiteboard service or missing project support.");
       instance.current = health.instanceId;
+      setMemoryOnly(health.memoryOnly !== false);
+      setProjectId(health.defaultProjectId);
       topicId.current = health.defaultTopicId;
       if (disposed) return;
       const subscribe = () => {
@@ -136,6 +196,11 @@ function Whiteboard() {
       const subscribedTopicId = topicId.current;
       const events = new EventSource(`/events?instanceId=${encodeURIComponent(instance.current)}&topicId=${encodeURIComponent(subscribedTopicId)}`);
       stream.current = events;
+      events.addEventListener("projects", (event) => {
+        if (stream.current !== events) return;
+        try { setProjects(parseProjects(JSON.parse((event as MessageEvent<string>).data))); }
+        catch (failure) { setError(String(failure)); }
+      });
       events.addEventListener("topics", (event) => {
         if (stream.current !== events) return;
         try { setTopics(parseTopics(JSON.parse((event as MessageEvent<string>).data))); }
@@ -165,7 +230,7 @@ function Whiteboard() {
           latest.current = incoming;
           if (!base.current) {
             install(incoming); apiRef.current?.history.clear();
-            setMessage(`Topic: ${incoming.topicName}. RAM only; switching keeps drafts and seals, but restart loses them.`);
+            setMessage(`Topic: ${incoming.topicName}. ${health.memoryOnly === false ? "Saved to disk, including drafts and seals." : "RAM only; switching keeps drafts and seals, but restart loses them."}`);
             return;
           }
           if (inFlight.current || displayedBase.current && local.current && fingerprint(local.current) !== fingerprint(displayedBase.current)) return;
@@ -175,7 +240,7 @@ function Whiteboard() {
         } catch (failure) { setError(String(failure)); }
       };
       events.onerror = () => {
-        if (stream.current === events) setError("Connection unavailable. The board may have restarted; working state and seals are memory-only. Local tab content is not automatically discarded.");
+        if (stream.current === events) setError("Connection unavailable. Reload only after this board is available again. Unsent local tab content is not automatically discarded.");
       };
       };
       resubscribe.current = subscribe;
@@ -220,6 +285,7 @@ function Whiteboard() {
   async function seal() {
     if (!base.current || pending || inFlight.current || blocked.current) return;
     const inspected = base.current;
+    if (sealRef.current === document.activeElement) moreRef.current?.querySelector("summary")?.focus();
     inFlight.current = true; setPending(true);
     stream.current?.close(); stream.current = null;
     try {
@@ -311,7 +377,7 @@ function Whiteboard() {
   function canSwitchTopic() {
     const editor = apiRef.current;
     const applyingEditableScene = installing.current && !questionFocus.current;
-    if (!editor || !base.current || inFlight.current || applyingEditableScene || pending || blocked.current) return false;
+    if (!editor || !base.current || inFlight.current || orderingRef.current || applyingEditableScene || pending || blocked.current) return false;
     const app = editor.getAppState();
     if (app.editingTextElement || app.multiElement || app.isResizing || app.isRotating) {
       setError("Finish the current canvas interaction before changing topics."); return false;
@@ -335,8 +401,7 @@ function Whiteboard() {
     setError(null);
     setMessage(question ? "Question highlighted. Choose Show all to edit the drawing." : "Showing the full drawing. Content and versions are unchanged.");
   }
-  function selectTopic(nextTopicId: string) {
-    if (!topics.some((topic) => topic.topicId === nextTopicId) || nextTopicId === topicId.current || !canSwitchTopic()) return;
+  function changeTopic(nextTopicId: string) {
     clearTimeout(timer.current);
     stream.current?.close(); stream.current = null;
     questionFocus.current = null; setQuestionId(""); setAnswerOpen(false);
@@ -346,24 +411,51 @@ function Whiteboard() {
     apiRef.current?.history.clear();
     resubscribe.current();
   }
-  async function createTopic() {
+  function selectTopic(nextTopicId: string) {
+    if (!topics.some((topic) => topic.topicId === nextTopicId && topic.projectId === projectId) ||
+        nextTopicId === topicId.current || !canSwitchTopic()) return;
+    projectTopics.current.set(projectId, nextTopicId);
+    changeTopic(nextTopicId);
+  }
+  function selectProject(nextProjectId: string) {
+    const project = projects.find((item) => item.projectId === nextProjectId);
+    if (!project || nextProjectId === projectId || !canSwitchTopic()) return;
+    projectTopics.current.set(projectId, topicId.current);
+    const nextTopicId = projectTopics.current.get(nextProjectId) ?? project.defaultTopicId;
+    if (!topics.some((topic) => topic.topicId === nextTopicId && topic.projectId === nextProjectId)) {
+      setError("This project's topic is unavailable. The current drawing was not replaced.");
+      return;
+    }
+    setProjectId(nextProjectId);
+    changeTopic(nextTopicId);
+  }
+  async function createItem(kind: "topic" | "project") {
     if (!canSwitchTopic()) return;
-    const name = window.prompt("Name the new discussion topic (up to 80 characters):");
+    const name = window.prompt(kind === "topic" ? "Name the new discussion topic (up to 80 characters):" : "Name the new project (up to 100 characters):");
     if (name === null) return;
+    const goal = kind === "project" ? window.prompt("What is this project's goal? (up to 2000 characters)") : undefined;
+    if (goal === null) return;
     if (!canSwitchTopic()) return;
     inFlight.current = true; setCreating(true);
     try {
-      const response = await fetch("/topics", { method: "POST",
+      const response = await fetch(kind === "topic" ? "/topics" : "/projects", { method: "POST",
         headers: { "Content-Type": "application/json", "x-whiteboard-instance": instance.current },
-        body: JSON.stringify({ name }) });
+        body: JSON.stringify(kind === "topic" ? { name, projectId } : { name, goal }) });
       const created: unknown = await response.json();
       if (!response.ok) {
-        const detail = created && typeof created === "object" && "error" in created ? String(created.error) : "Topic creation failed.";
+        const detail = created && typeof created === "object" && "error" in created ? String(created.error) : `${kind} creation failed.`;
         throw new Error(detail);
       }
-      const [topic] = parseTopics({ topics: [created] });
-      setTopics((current) => current.some((existing) => existing.topicId === topic.topicId) ? current : [...current, topic]);
-      setError(null); setMessage(`Created "${topic.name}". Select it from Topics; the current drawing stays here.`);
+      if (kind === "topic") {
+        const [topic] = parseTopics({ topics: [created] });
+        setTopics((current) => current.some((existing) => existing.topicId === topic.topicId) ? current : [...current, topic]);
+      } else {
+        const [project] = parseProjects({ projects: [created] });
+        setProjects((current) => current.some((existing) => existing.projectId === project.projectId) ? current : [...current, project]);
+        setTopics((current) => current.some((topic) => topic.topicId === project.defaultTopicId) ? current :
+          [...current, { topicId: project.defaultTopicId, projectId: project.projectId, name: "Main" }]);
+      }
+      setError(null); setMessage(`Created "${name}". Select it from ${kind === "topic" ? "Topics" : "Projects"}; the current drawing stays here.`);
     } catch (failure) { setError(String(failure)); }
     finally {
       inFlight.current = false; setCreating(false);
@@ -373,16 +465,54 @@ function Whiteboard() {
       }
     }
   }
+  async function reorderItems(kind: "projects" | "topics", expectedOrder: string[], order: string[]) {
+    if (!canSwitchTopic()) throw new Error("Wait for the current canvas operation before reordering.");
+    orderingRef.current = true;
+    setOrdering(true);
+    try {
+      const response = await fetch(`/${kind}/reorder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-whiteboard-instance": instance.current },
+        body: JSON.stringify({ expectedOrder, order, ...(kind === "topics" ? { projectId } : {}) }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const detail = result && typeof result === "object" && "error" in result ? String(result.error) : "Reordering failed.";
+        throw new Error(detail);
+      }
+      if (kind === "projects") parseProjects(result);
+      else parseTopics(result);
+      setError(current => current?.startsWith("Order not saved.") ? null : current);
+    } catch (failure) {
+      setError(`Order not saved. ${String(failure)}`);
+      throw failure;
+    } finally {
+      orderingRef.current = false;
+      setOrdering(false);
+    }
+  }
+  const selectedProject = projects.find((project) => project.projectId === projectId);
   const selectedQuestion = questions.get(state?.topicId ?? "")?.find((question) => question.id === questionId);
   return <div className="whiteboard">
-    <header><strong>Brainstorm whiteboard</strong><span className="memory">Memory only</span>
-      <label className="topic-control">Topic
-        <select aria-label="Discussion topic" value={state?.topicId ?? topicId.current} disabled={!state || pending || conflict || creating || interacting}
-          onChange={(event) => selectTopic(event.target.value)}>{topics.map((topic) => <option key={topic.topicId} value={topic.topicId}>{topic.name}</option>)}</select>
-      </label>
+    <header>
+      <div className="whiteboard-toolbar">
+      <strong className="whiteboard-title">Whiteboard</strong>
+      <div className="topic-control project-control">
+        <ReorderableDropdown label="Project" value={projectId} items={projects.map(project => ({ id: project.projectId, name: project.name }))}
+          disabled={!state || pending || conflict || creating || interacting || ordering}
+          onSelect={selectProject}
+          onReorder={(expected, order) => reorderItems("projects", expected, order)} />
+      </div>
+      <div className="topic-control">Topic
+        <ReorderableDropdown key={projectId} label="Discussion topic" value={state?.topicId ?? topicId.current}
+          items={topics.filter(topic => topic.projectId === projectId).map(topic => ({ id: topic.topicId, name: topic.name }))}
+          disabled={!state || pending || conflict || creating || interacting || ordering}
+          onSelect={selectTopic}
+          onReorder={(expected, order) => reorderItems("topics", expected, order)} />
+      </div>
       <label className="topic-control question-control">Question
         <select aria-label="Question" aria-describedby={questionId && answerOpen ? "question-answer-text" : undefined} value={questionId}
-          disabled={!state || !questions.get(state.topicId)?.length || pending || conflict || creating || interacting}
+          disabled={!state || !questions.get(state.topicId)?.length || pending || conflict || creating || interacting || ordering}
           onChange={(event) => selectQuestion(event.target.value)}>
           <option value="">Show all</option>
           {(questions.get(state?.topicId ?? "") ?? []).map((question) => <option key={question.id} value={question.id}>{question.label}</option>)}
@@ -390,17 +520,29 @@ function Whiteboard() {
       </label>
       <button className="secondary" aria-expanded={answerOpen} aria-controls={selectedQuestion ? "question-answer-panel" : undefined}
         disabled={!questionId} onClick={() => setAnswerOpen((open) => !open)}>Answer</button>
-      <button className="secondary" onClick={() => void createTopic()} disabled={!state || pending || conflict || creating || interacting}>New topic</button>
-      <span className="version" title={state?.versionId}>Working: {state?.versionId ?? "connecting"}</span>
-      <span role="status">{conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." : state?.hasUnsealedChanges ? "Unsealed changes" : state ? "Sealed" : "Connecting"}</span>
-      <button className="secondary" onClick={fitDiagram} disabled={!state}>Fit diagram</button>
-      <button className="secondary" onClick={() => void resetToLatest()} disabled={!state || pending || conflict || creating || !!questionId}>Reset to latest sealed</button>
-      <button onClick={() => void seal()} disabled={!state || pending || conflict || creating}>Seal version</button>
+      <span className="board-status" role="status">{conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." : state ? "" : "Connecting"}</span>
+      <div className="board-actions">
+      {state?.hasUnsealedChanges && <button ref={captureSeal} onClick={() => void seal()} disabled={pending || conflict || creating || ordering}>Seal version</button>}
+      <details className="more-menu" ref={moreRef}>
+        <summary aria-controls="whiteboard-more-actions">More</summary>
+        <div id="whiteboard-more-actions" className="more-actions" role="group" aria-label="More actions">
+          <button className="secondary" onClick={() => moreAction(() => void createItem("project"))} disabled={!state || pending || conflict || creating || interacting || ordering}>New project</button>
+          <button className="secondary" onClick={() => moreAction(() => void createItem("topic"))} disabled={!state || pending || conflict || creating || interacting || ordering}>New topic</button>
+          <button className="secondary" onClick={() => moreAction(fitDiagram)} disabled={!state}>Fit diagram</button>
+          <button className="secondary" onClick={() => moreAction(() => void resetToLatest())} disabled={!state || pending || conflict || creating || !!questionId || ordering}>Reset to latest sealed</button>
+          <span className="memory">{memoryOnly ? "Memory only" : "Saved to disk"}</span>
+          <span className="version" title={state?.versionId}>Working: {state?.versionId ?? "connecting"}</span>
+        </div>
+      </details>
+      </div>
+      </div>
+      <p className="project-goal" aria-label="Project goal"><strong>Goal</strong>{" "}{selectedProject?.goal || "No goal set."}</p>
     </header>
-    <main ref={boardRef}><Excalidraw excalidrawAPI={captureApi} onChange={changed} aiEnabled={false} validateEmbeddable={false}
+    <main ref={boardRef} className={drawingToolsCollapsed ? "drawing-tools-collapsed" : undefined}><Excalidraw excalidrawAPI={captureApi} onChange={changed} aiEnabled={false} validateEmbeddable={false}
       theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state || !!questionId} UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
       <MainMenu><MainMenu.Item onSelect={downloadLocal}>Download explicit local copy</MainMenu.Item>{!questionId && <MainMenu.DefaultItems.ClearCanvas />}<MainMenu.DefaultItems.Help /></MainMenu>
     </Excalidraw>
+      <DrawingToolbarToggle container={boardRef} collapsed={drawingToolsCollapsed} onToggle={() => setDrawingToolsCollapsed(value => !value)} />
       {selectedQuestion && <aside id="question-answer-panel" className="question-answer" hidden={!answerOpen} aria-labelledby="question-answer-heading">
         <h2 id="question-answer-heading">Answer</h2>
         <p id="question-answer-text">{selectedQuestion.answer}</p>

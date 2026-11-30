@@ -23,10 +23,32 @@ Content-Type: application/json
 x-whiteboard-instance: <instanceId returned by health>
 ```
 
-`GET /topics` needs the instance header and returns
-`{defaultTopicId,topics:[{topicId,name}]}`. `POST /topics` with `{name}` returns
-201 `{topicId,name}`. Names trim to 1-80 characters; IDs, not names, identify
-pages. List/create only: no rename/delete/archive/merge or persistence.
+`GET /projects` needs the instance header and returns
+`{defaultProjectId,projects:[{projectId,name,goal,defaultTopicId}]}`.
+`POST /projects` takes `{name,goal}` and returns the new project with an empty
+Main topic. Names trim to 1-100 characters; goals trim to 1-2000 characters.
+
+`GET /topics` returns `{defaultTopicId,topics:[{topicId,projectId,name}]}`.
+Pass `?projectId=...` to list only that project's topics and its default topic.
+`POST /topics` takes `{name,projectId?}` and returns 201 `{topicId,projectId,name}`.
+An omitted project ID uses the fixed `default-project`, not the browser selection.
+Unknown project IDs fail explicitly. Topic names trim to 1-80 characters.
+Projects and topics support list/create/reorder, not rename/delete/archive/merge.
+The `projects` and `topics` server-sent events keep both dropdowns up to date.
+
+`POST /projects/reorder` takes `{expectedOrder:[projectId,...],order:[projectId,...]}`.
+`POST /topics/reorder` also requires `projectId`; both arrays contain only that
+project's topic IDs. Each order must be a complete permutation of its current
+list. Stale `expectedOrder` returns 409. Missing, duplicate or foreign IDs return
+422. A successful response is the full project or topic catalogue, respectively.
+Both operations save before broadcasting; failed saves roll back. Array order
+is authoritative, including when a default item moves. Default IDs, ownership,
+drawings, versions and question revisions never change.
+
+With `serve --state-file`, project metadata and topic ownership persist alongside
+drawings, exact seals, drafts and question guides in format 2. Format 1 migrates
+into one default project without changing drawing versions or topic IDs.
+An older runtime rejects format 2 instead of discarding project ownership.
 
 Send `topicId` explicitly on every content request. Omission is compatibility
 for the fixed original `default` topic (Main), **never the human's selected page**.
@@ -270,6 +292,7 @@ cascading removal. The tested helper rejects complex geometry it cannot preserve
 At most 3000 elements per scene, 30000 points per stroke/path, native-only
 assets, 4096-pixel PNG longest side. Rendering needs installed Edge on Windows
 or prepared Playwright Chromium/`WHITEBOARD_BROWSER_CHANNEL` elsewhere.
-The service owns no source files, saved project state, workflow phases or
-library-pack installation. No production RAM-retention budget, physical
+The service owns no source files, workflow phases or library-pack installation.
+Board state is memory-only unless a state file is explicitly configured.
+No production RAM-retention budget, physical
 pen/touch or Claude Code/Codex runtime qualification is claimed.

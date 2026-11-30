@@ -34,7 +34,7 @@ try {
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto(owned.info.url);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   await page.waitForTimeout(200);
   if (owned.board.state().versionId !== firstEdit.versionId) {
     await evidence("opening-normalization.json", sceneDiff(v1.scene, owned.board.state().scene));
@@ -47,7 +47,7 @@ try {
   await expect(page.locator("textarea.excalidraw-wysiwyg")).toBeVisible();
   await page.locator("textarea.excalidraw-wysiwyg").fill("Review together");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   assert.equal(owned.board.state().scene.elements.find((element) => element.id === "label-2").text, "Review together");
 
   await page.getByRole("radio", { name: "Selection", exact: true }).locator("..").click();
@@ -57,7 +57,7 @@ try {
   await page.mouse.move(box.x + node.x + node.width - 15, box.y + node.y + node.height - 15);
   await page.mouse.down(); await page.mouse.move(box.x + node.x + node.width + 25, box.y + node.y + node.height + 15, { steps: 15 }); await page.mouse.up();
   await expect.poll(() => owned.board.state().scene.elements.find((element) => element.id === "node-2").x).toBeCloseTo(node.x + 40, 0);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   const moved = owned.board.state().scene;
   const movedNode = moved.elements.find((element) => element.id === "node-2");
   const oldLabel = beforeMove.elements.find((element) => element.id === "label-2");
@@ -73,7 +73,7 @@ try {
   await page.mouse.move(box.x + movedNode.x + movedNode.width + 44, box.y + movedNode.y + movedNode.height + 29, { steps: 15 });
   await page.mouse.up();
   await expect.poll(() => owned.board.state().scene.elements.find((element) => element.id === "node-2").width).toBeGreaterThan(movedNode.width + 20);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   const resized = owned.board.state().scene;
   const resizedNode = resized.elements.find((element) => element.id === "node-2");
   const resizedLabel = resized.elements.find((element) => element.id === "label-2");
@@ -91,7 +91,7 @@ try {
   await page.mouse.move(box.x + 440, box.y + 390, { steps: 12 });
   await page.mouse.move(box.x + 510, box.y + 430, { steps: 12 }); await page.mouse.up();
   await expect.poll(() => owned.board.state().scene.elements.filter((element) => element.type === "freedraw").length).toBe(1);
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Unsealed changes");
+  await expect(page.getByRole("button", { name: "Seal version", exact: true })).toBeVisible();
   const pending = await operation("read");
   assert.equal(pending.versionId, v1.versionId);
   assert.equal(pending.hasUnsealedChanges, true);
@@ -101,7 +101,7 @@ try {
   await assert.rejects(operation("read", { target: inspected }), (error) => error.status === 404);
   await evidence("before-human-seal.json", pending);
   await page.getByRole("button", { name: "Seal version", exact: true }).click();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const v2 = await operation("read", { compareTo: v1.versionId, includeImage: true });
   assert.equal(v2.versionId, inspected);
   assert.equal(v2.hasUnsealedChanges, false);

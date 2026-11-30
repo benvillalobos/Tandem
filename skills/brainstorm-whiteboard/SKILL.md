@@ -162,11 +162,17 @@ before editing. Do not launch, reset or reseed a fresh board for every refinemen
 If the service is gone or its instance changed, explain that the previous RAM
 versions are unavailable rather than pretend archived exports restored them.
 
+Choose the existing **project** before creating a topic. Projects own their
+topics and have a name and goal; the browser shows Project, then Topic.
+List projects with `projects --url "<known-board-url>"` and scope topic lists
+and creation with `--project "<projectId>"`. Content reads and edits continue
+using explicit topic IDs. A new topic or project is not a new server.
+
 For separate discussion threads, use named **topics inside this one board**.
 For example, "Architecture" and "Retry policy" can keep different editable pages
 and sealed handoffs. Reuse an existing topic for continued refinement; do not
 create a topic or fill a template on every chat turn. Each topic has its own
-working drawing, seals, latest/pending state and differences. All remain RAM-only.
+working drawing, seals, latest/pending state and differences.
 
 List/create topics with the helper:
 
@@ -204,11 +210,12 @@ No Copilot account, SDK, MCP server, workspace parameter, source attachment or
 per-workspace registry is required.
 Do not adopt or restart a different service merely because it has a whiteboard URL.
 
-**Memory only:** every topic's working content and explicitly sealed versions exist only in
-the service's RAM. Stopping/restarting it loses both, including the empty starting
-seal. There is no scene autosave or restoration from disk/browser storage.
-Do not claim immutable means durable. Explicit requested downloads are exports,
-not automatic document persistence.
+**Memory only by default:** without `--state-file`, stopping/restarting loses
+working drawings, seals, projects, goals and question guides. When an existing
+board uses a state file, reuse it: acknowledged drafts, exact seals, stable IDs,
+project ownership and guides are saved together. Inspect health's `memoryOnly`
+flag rather than claiming either persistence mode without checking. Unsent
+browser-local edits have not been saved. Explicit downloads remain exports.
 
 ## Same three operations for every participant
 
@@ -302,8 +309,18 @@ It reuses the same captured-seal rendering as `read({includeImage:true})`.
 
 ## Human viewing controls
 
-The compact header also gives the human two conveniences, not additional agent
-operations or a required handoff step:
+The header's **More** disclosure contains New project, New topic, storage and
+revision details, and the two viewing controls below. It overlays rather than
+expands the header. Escape or an outside click dismisses it; actions restore
+focus to More. These are not additional agent operations or a required handoff step:
+
+**Seal version** appears immediately left of More only for unsealed changes.
+It disappears after sealing, with focus restored to More if it owned focus.
+Settled topics show neither the button nor a Sealed status label.
+
+The drawing toolbar has a minimize/expand button immediately left of its lock.
+This only changes the tab's viewing controls, never drawing content, tool choice,
+zoom, or versions. The toggle remains available while the tools are minimized.
 
 - **Reset to latest sealed** restores the latest seal's content to the working
   board. It confirms before discarding unsealed changes; Cancel changes nothing.

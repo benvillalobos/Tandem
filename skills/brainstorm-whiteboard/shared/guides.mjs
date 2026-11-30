@@ -16,13 +16,14 @@ function rows(values, label) {
     ids.add(value.id);
   }
 }
-export function createGuides() {
+export function createGuides(saved = [], topics) {
   const states = new Map();
   const get = (topicId) => {
     if (!states.has(topicId)) states.set(topicId, { topicId, revision: `q-${randomUUID()}`, paths: [], questions: [] });
     return states.get(topicId);
   };
-  return {
+  const guides = {
+    exportState() { return structuredClone([...states.values()]); },
     read(topicId, scene) {
       const state = structuredClone(get(topicId)), paths = new Map(state.paths.map((item) => [item.id, item.elementIds]));
       const existing = new Set(scene.elements.map((element) => element.id));
@@ -64,4 +65,14 @@ export function createGuides() {
       return this.read(topicId, scene);
     },
   };
+  for (const state of saved) {
+    if (!isRecord(state) || !nonempty(state.topicId) || !nonempty(state.revision) || states.has(state.topicId)) {
+      throw new Error("Invalid or duplicate saved question guide.");
+    }
+    states.set(state.topicId, structuredClone(state));
+    guides.update(state.topicId, { expectedRevision: state.revision, paths: state.paths, questions: state.questions },
+      topics.get(state.topicId).board.state().scene);
+    states.set(state.topicId, structuredClone(state));
+  }
+  return guides;
 }

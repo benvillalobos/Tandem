@@ -4,10 +4,20 @@ const freeze = (value) => {
   if (value && typeof value === "object") { Object.freeze(value); for (const child of Object.values(value)) freeze(child); }
   return value;
 };
-export function createBoard(initialScene = { elements: [] }) {
-  let working = freeze({ versionId: `v-${randomUUID()}`, scene: canonicalScene(initialScene) });
-  const seals = new Map([[working.versionId, working]]);
-  let latest = working.versionId;
+export function createBoard(initialScene = { elements: [] }, saved) {
+  const restore = (value) => {
+    if (!isRecord(value) || typeof value.versionId !== "string" || !value.versionId) throw new Error("Invalid saved board version.");
+    return freeze({ versionId: value.versionId, scene: canonicalScene(value.scene) });
+  };
+  let working = saved ? restore(saved.working) : freeze({ versionId: `v-${randomUUID()}`, scene: canonicalScene(initialScene) });
+  if (saved && (!Array.isArray(saved.seals) || !saved.seals.length)) throw new Error("Saved board needs sealed versions.");
+  const snapshots = saved ? saved.seals.map(restore) : [working];
+  const seals = new Map(snapshots.map((snapshot) => [snapshot.versionId, snapshot]));
+  let latest = saved ? saved.latest : working.versionId;
+  if (seals.size !== snapshots.length || !seals.has(latest) ||
+      seals.has(working.versionId) && fingerprint(seals.get(working.versionId).scene) !== fingerprint(working.scene)) {
+    throw new Error("Saved board has inconsistent sealed versions.");
+  }
   const pending = () => working.versionId !== latest;
   const expected = (versionId) => {
     if (versionId !== working.versionId) throw new BoardError(409, "Working version changed. Read the next sealed handoff/reconcile; do not blindly replace expectedVersionId.");
@@ -18,6 +28,7 @@ export function createBoard(initialScene = { elements: [] }) {
     return snapshot;
   };
   return {
+    exportState() { return structuredClone({ working, latest, seals: [...seals.values()] }); },
     state() { return structuredClone({ ...working, latestSealedVersionId: latest, hasUnsealedChanges: pending(), sealedCount: seals.size }); },
     read(input = {}) {
       if (!isRecord(input) || Object.keys(input).some((key) => !["target", "compareTo", "includeImage", "format", "ids"].includes(key))) throw new BoardError(400, "Invalid read parameters.");

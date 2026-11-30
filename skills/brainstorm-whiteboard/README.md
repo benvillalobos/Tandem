@@ -77,6 +77,21 @@ node scripts\whiteboard.mjs serve
 Open the printed `http://127.0.0.1:<port>/` in a modern browser and keep the
 command running. Reuse that board for the conversation; Ctrl+C stops it.
 
+For a project that needs to resume after restart, use a fixed port and an explicit
+state file whose parent directory already exists:
+
+```powershell
+node scripts\whiteboard.mjs serve --port 59083 --state-file "<project-directory>\board-state.json"
+```
+
+This opt-in mode saves projects and goals, acknowledged edits, pending drafts,
+sealed versions, topic IDs, and question guides together before responding. It restores them on startup.
+The header says **Saved to disk**. Do not combine it with `--import` or edit the
+file while serving. A `.lock` file prevents concurrent writers. After an abrupt
+termination, verify its PID is no longer running before removing the stale lock.
+Corrupt state and failed writes are reported, never replaced with an empty board.
+Browser edits that have not reached the server are still only in that tab.
+
 PNG snapshots need installed Edge on Windows, or prepared Playwright Chromium
 elsewhere (`npx playwright install chromium` after `npm ci`). The agent also
 needs image-reading tools to interpret snapshots; otherwise it must disclose
@@ -94,6 +109,40 @@ The agent reads that exact seal and its factual changes, explains its
 interpretation in chat and preserves your input when refining. Sealing is not
 approval and does not trigger an agent automatically.
 
+### Projects own topics
+
+Choose **Project**, then **Topic**. A project's goal stays visible above its topics.
+Open either dropdown and drag a row's grip to reorder it. With the grip focused,
+**Alt+Up/Down** moves it by one position. Topic order stays within its project.
+The insertion line marks the gap where the item will land. Scroll with the wheel
+while holding it, or hold it near the list's top or bottom to scroll automatically.
+Order is shared across tabs and saved across restarts in disk-backed mode.
+Reordering never switches the current drawing or changes its zoom, draft or seals.
+**More** holds **New project**, **New topic**, **Fit diagram**, **Reset to latest sealed**,
+and the storage/revision details. It overlays the canvas rather than growing the
+header. Escape or clicking outside closes it. **Seal version** appears immediately
+left of **More** only while the current topic has unsealed changes. Sealing hides
+the button and restores its keyboard focus to More; there is no redundant Sealed label.
+**New project** asks for a name and goal and creates an empty Main topic.
+**New topic** belongs to the selected project. Switching projects preserves
+acknowledged drafts and seals, remembers the last topic in that tab, and keeps zoom.
+Switching waits for active editing and unsent changes, just like topic switching.
+
+The **Minimize drawing toolbar** button sits immediately left of the native lock
+control. It hides the drawing tools while leaving **Expand drawing toolbar** and
+the lock available. It preserves the active tool, selection, zoom, and drawings.
+The collapsed state stays with the current browser tab across topic switches.
+
+Saved boards from before projects migrate into **Main project** without changing
+any topic, drawing, version, or question. The format is now version 2; older
+whiteboard builds must not write it. Drawings and questions remain scoped by stable
+topic IDs, independently of the visible project selection.
+
+Agents can use `projects`, `create-project --json '{"name":"Name","goal":"Goal"}'`,
+`topics --project "<projectId>"`, and `create-topic --project "<projectId>"`.
+Content commands still address `--topic` explicitly. Omitting a project on topic
+creation uses the fixed default project, never the human's current selection.
+
 ## Questions and faster edits
 
 The **Question** dropdown highlights the relevant boxes and arrows without
@@ -104,7 +153,7 @@ or change a seal.
 Questions and named highlight paths are runtime data, updated through
 `questions` and `set-questions`. Connected tabs receive updates immediately.
 There is no rebuild or reload for a new question, revised answer, or path.
-They remain in memory like the drawings; export data you need to keep.
+They remain in memory unless `--state-file` is used, which saves them with the drawings.
 
 For agents, `inspect` returns a compact element index, `read --format changes`
 returns only the difference from an exact seal, and `apply` runs a guarded
@@ -133,7 +182,7 @@ an array of saved topic guides.
 
 ## Essential limits
 
-- **Memory only:** stopping or restarting the service loses every working
+- **Memory only by default:** without `--state-file`, stopping or restarting the service loses every working
   drawing and seal. Requested downloads are exports, not autosave or restoration.
 - Native editable objects are supported, not arbitrary Excalidraw fields or
   imported HTML/SVG/raster content. Geometry helpers reject unsupported edits.

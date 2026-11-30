@@ -9,6 +9,13 @@
   `skills/tandem/SKILL.md` to the matching user-scoped installation. The
   user-scoped provider owns processing when both scopes are loaded.
 
+## Local fork workflow
+
+- For the `benvillalobos/Tandem` fork, commit and push completed, validated changes
+  to `origin/main` automatically. Do not push to upstream.
+- Give each commit a clear subject and a body explaining the behavior, motivation,
+  and validation. Stage only explicitly named files from the current work.
+
 ## Implementation boundaries
 
 - Edit maintainable TypeScript and renderer assets under `src/`, not the generated

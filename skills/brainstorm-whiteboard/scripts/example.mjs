@@ -1,5 +1,17 @@
 import { parseArgs } from "node:util";
 import { CONNECTOR_META } from "../shared/authoring.mjs";
+export function dropdownItems(selector) {
+  return selector.locator("..").locator(".reorder-choice");
+}
+export async function selectDropdown(selector, value) {
+  if (await selector.getAttribute("aria-expanded") !== "true") await selector.click();
+  await selector.locator("..").locator(`.reorder-choice[data-value=${JSON.stringify(value)}]`).click();
+}
+export async function clickMoreAction(page, name) {
+  const menu = page.locator("details.more-menu");
+  if (!await menu.evaluate(element => element.open)) await menu.locator("summary").click();
+  await page.getByRole("button", { name, exact: true }).click();
+}
 export function flowElements() {
   const elements = [];
   for (const [index, title] of ["Idea", "Discuss", "Refine"].entries()) {

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, realpath } from "node:fs/promises";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createTopics, DEFAULT_TOPIC_ID } from "./shared/topics.mjs";
+import { createTopics, DEFAULT_PROJECT_ID, DEFAULT_TOPIC_ID } from "./shared/topics.mjs";
 import { BoardError, isRecord } from "./shared/scene.mjs";
 import { createGuides } from "./shared/guides.mjs";
 import { authorActions } from "./shared/authoring.mjs";
@@ -19,10 +20,22 @@ async function jsonBody(request) {
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
   catch { throw new BoardError(400, "A JSON request body is required."); }
 }
-export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTopics = [], initialQuestions = {}, initialGuides = [] } = {}) {
+export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTopics = [], initialQuestions = {}, initialGuides = [], stateFile } = {}) {
   assetsRoot = await realpath(assetsRoot);
   await readFile(resolve(assetsRoot, "index.html"));
-  const topics = createTopics(initialTopics), board = topics.get().board, guides = createGuides(), instanceId = randomUUID(), clients = new Map(), renderJobs = new Map();
+  if (stateFile && (initialTopics.length || initialGuides.length || Object.keys(initialQuestions).length)) {
+    throw new Error("Use a saved board or an import, not both.");
+  }
+  const savedExists = stateFile && existsSync(stateFile);
+  const saved = savedExists ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined;
+  if (savedExists && (!isRecord(saved) || ![1, 2].includes(saved.format) || !Array.isArray(saved.topics) || !Array.isArray(saved.guides) ||
+      saved.format === 2 && !Array.isArray(saved.projects) ||
+      !saved.topics.some((topic) => topic?.topicId === DEFAULT_TOPIC_ID) || saved.topics.some((topic) => !isRecord(topic?.savedBoard)))) {
+    throw new Error("Unsupported saved whiteboard.");
+  }
+  let topics = createTopics(saved ? saved.topics : initialTopics, saved?.format === 2 ? saved.projects : undefined);
+  let guides = createGuides(saved?.guides, topics);
+  const instanceId = randomUUID(), clients = new Map(), renderJobs = new Map();
   for (const [topicId, questions] of Object.entries(initialQuestions)) {
     const scene = topics.get(topicId).board.state().scene;
     guides.update(topicId, { expectedRevision: guides.read(topicId, scene).revision, questions }, scene);
@@ -32,10 +45,50 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
     guides.update(guide.topicId, { expectedRevision: guides.read(guide.topicId, scene).revision, paths: guide.paths,
       questions: guide.questions.map(({ id, label, answer, elementIds, pathIds }) => ({ id, label, answer, elementIds, pathIds })) }, scene);
   }
+  let lock;
+  const lockFile = stateFile ? `${stateFile}.lock` : undefined;
+  const releaseLock = () => {
+    if (lock !== undefined) { closeSync(lock); lock = undefined; unlinkSync(lockFile); }
+  };
+  if (stateFile) {
+    lock = openSync(lockFile, "wx");
+    try { writeFileSync(lock, JSON.stringify({ pid: process.pid, port })); }
+    catch (error) { releaseLock(); throw error; }
+  }
+  const exportState = () => ({ format: 2, projects: topics.listProjects().projects, topics: topics.exportState(), guides: guides.exportState() });
+  const persist = () => {
+    if (!stateFile) return;
+    const temporary = `${stateFile}.${instanceId}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify(exportState()));
+      renameSync(temporary, stateFile);
+    } finally {
+      if (existsSync(temporary)) unlinkSync(temporary);
+    }
+  };
+  const mutate = (operation) => {
+    if (!stateFile) return operation();
+    const before = exportState();
+    try {
+      const result = operation();
+      persist();
+      return result;
+    } catch (error) {
+      topics = createTopics(before.topics, before.projects);
+      guides = createGuides(before.guides, topics);
+      throw error;
+    }
+  };
   let url, renderer;
   const broadcast = (topicId) => {
     const data = `data: ${JSON.stringify(topics.state(topicId))}\n\n`;
     for (const [response, selectedTopicId] of clients) if (selectedTopicId === topicId) response.write(data);
+  };
+  const broadcastCatalog = () => {
+    for (const [response] of clients) {
+      response.write(`event: projects\ndata: ${JSON.stringify(topics.listProjects())}\n\n`);
+      response.write(`event: topics\ndata: ${JSON.stringify(topics.list())}\n\n`);
+    }
   };
   const json = (response, status, value) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   async function image(snapshot) {
@@ -71,24 +124,51 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
     let requestedTopic, committed;
     try {
       if (request.method === "GET" && path.pathname === "/health") {
-        json(response, 200, { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: true, defaultTopicId: DEFAULT_TOPIC_ID }); return;
+        json(response, 200, { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: !stateFile, defaultProjectId: DEFAULT_PROJECT_ID, defaultTopicId: DEFAULT_TOPIC_ID }); return;
       }
       if (request.method === "GET" && path.pathname === "/events") {
         if (path.searchParams.get("instanceId") !== instanceId) throw new BoardError(403, "Viewer instance changed; reload explicitly.");
         const topic = topics.get(path.searchParams.has("topicId") ? path.searchParams.get("topicId") : DEFAULT_TOPIC_ID);
         response.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
+        response.write(`event: projects\ndata: ${JSON.stringify(topics.listProjects())}\n\n`);
         response.write(`event: topics\ndata: ${JSON.stringify(topics.list())}\n\n`);
         response.write(`data: ${JSON.stringify(topics.state(topic.topicId))}\n\n`); clients.set(response, topic.topicId);
         response.write(`event: questions\ndata: ${JSON.stringify(guides.read(topic.topicId, topic.board.state().scene))}\n\n`);
         request.on("close", () => clients.delete(response)); return;
       }
+      if (path.pathname === "/projects" && ["GET", "POST"].includes(request.method)) {
+        if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
+        if (request.method === "GET") { json(response, 200, topics.listProjects()); return; }
+        if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
+        const body = await jsonBody(request);
+        const created = mutate(() => topics.createProject(body));
+        broadcastCatalog();
+        json(response, 201, created); return;
+      }
       if (path.pathname === "/topics" && ["GET", "POST"].includes(request.method)) {
         if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
-        if (request.method === "GET") { json(response, 200, topics.list()); return; }
+        if (request.method === "GET") { json(response, 200, topics.list(path.searchParams.has("projectId") ? path.searchParams.get("projectId") : undefined)); return; }
         if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
-        const created = topics.create(await jsonBody(request));
-        for (const [client] of clients) client.write(`event: topics\ndata: ${JSON.stringify(topics.list())}\n\n`);
+        const body = await jsonBody(request);
+        const created = mutate(() => topics.create(body));
+        broadcastCatalog();
         json(response, 201, created); return;
+      }
+      if (request.method === "POST" && ["/projects/reorder", "/topics/reorder"].includes(path.pathname)) {
+        if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
+        if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
+        const body = await jsonBody(request);
+        if (!isRecord(body)) throw new BoardError(400, "A reorder request must be an object.");
+        let result;
+        if (path.pathname === "/topics/reorder") {
+          const { projectId, ...input } = body;
+          if (typeof projectId !== "string" || !projectId) throw new BoardError(400, "Topic ordering requires projectId.");
+          result = mutate(() => topics.reorderTopics(projectId, input));
+        } else {
+          result = mutate(() => topics.reorderProjects(body));
+        }
+        broadcastCatalog();
+        json(response, 200, result); return;
       }
       if (request.method === "GET" && path.pathname.startsWith("/render-job/")) {
         const snapshot = renderJobs.get(path.pathname.slice("/render-job/".length));
@@ -106,7 +186,7 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
         if (!isRecord(body)) throw new BoardError(400, "A question update must be an object.");
         const { topicId = DEFAULT_TOPIC_ID, ...input } = body;
         requestedTopic = topics.get(topicId);
-        const result = guides.update(topicId, input, requestedTopic.board.state().scene);
+        const result = mutate(() => guides.update(topicId, input, requestedTopic.board.state().scene));
         for (const [client, selectedTopicId] of clients) if (selectedTopicId === topicId) {
           client.write(`event: questions\ndata: ${JSON.stringify(result)}\n\n`);
         }
@@ -144,8 +224,11 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
             throw new BoardError(409, "Read the next sealed handoff before applying a batch. No pending work was sealed.");
           }
           const operations = input.actions === undefined ? input.operations : authorActions(before.scene, input.actions);
-          const result = activeBoard.edit({ expectedVersionId: input.expectedVersionId, operations });
-          activeBoard.seal({ expectedVersionId: result.versionId });
+          const result = mutate(() => {
+            const edited = activeBoard.edit({ expectedVersionId: input.expectedVersionId, operations });
+            activeBoard.seal({ expectedVersionId: edited.versionId });
+            return edited;
+          });
           committed = { topicId, versionId: result.versionId, sealed: true, effects: {
             added: result.effects.added.length, changed: result.effects.changed.length, removed: result.effects.removed.length,
           } };
@@ -153,10 +236,10 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
           const captured = { topicId, topicName: requestedTopic.name, ...activeBoard.read({ target: result.versionId }) };
           json(response, 200, { ...committed, ...(input.includeImage === false ? {} : { image: await image(captured) }) });
         } else if (path.pathname === "/edit") {
-          const result = activeBoard.edit(input); broadcast(topicId);
+          const result = mutate(() => activeBoard.edit(input)); broadcast(topicId);
           json(response, 200, { topicId, topicName: requestedTopic.name, ...result });
         } else {
-          const result = activeBoard.seal(input); broadcast(topicId);
+          const result = mutate(() => activeBoard.seal(input)); broadcast(topicId);
           json(response, 200, { topicId, topicName: requestedTopic.name, ...result });
         }
         return;
@@ -175,14 +258,25 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
         ? { topicId: requestedTopic.topicId, versionId: requestedTopic.board.state().versionId } : {}) });
     }
   });
-  await new Promise((done, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", done); });
+  try {
+    await new Promise((done, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", done); });
+    persist();
+  } catch (error) {
+    if (server.listening) await new Promise((done) => server.close(done));
+    releaseLock();
+    throw error;
+  }
   url = `http://127.0.0.1:${server.address().port}/`;
   return {
-    server, board, topics, guides, info: { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: true, defaultTopicId: DEFAULT_TOPIC_ID },
+    server, get board() { return topics.get().board; }, get topics() { return topics; }, get guides() { return guides; },
+    info: { service: SERVICE, instanceId, url, pid: process.pid, memoryOnly: !stateFile, defaultTopicId: DEFAULT_TOPIC_ID },
     async close() {
       for (const [client] of clients) client.end();
       try { if (renderer) await (await renderer).close(); }
-      finally { await new Promise((done) => server.close(done)); }
+      finally {
+        await new Promise((done) => server.close(done));
+        releaseLock();
+      }
     },
   };
 }

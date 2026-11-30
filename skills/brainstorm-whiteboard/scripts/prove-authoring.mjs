@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { startWhiteboard } from "../server.mjs";
-import { connect } from "./example.mjs";
+import { clickMoreAction, connect, selectDropdown } from "./example.mjs";
 import { recipes } from "./cookbook.mjs";
 import { addLabeledBox } from "../shared/authoring.mjs";
 
@@ -98,7 +98,7 @@ try {
   await page.goto(owned.info.url);
   const selector = page.getByRole("combobox", { name: "Discussion topic" });
   await expect(selector).toBeEnabled();
-  await selector.selectOption(ux.topicId);
+  await selectDropdown(selector, ux.topicId);
   await expect(page.locator(".version")).toHaveAttribute("title", owned.topics.state(ux.topicId).versionId);
   await expect(selector).toBeEnabled();
   let box = await page.locator("canvas.interactive").boundingBox();
@@ -131,7 +131,7 @@ try {
   assert.equal(beforeHumanSeal.versionId, uxFirst.versionId);
   assert.equal(beforeHumanSeal.hasUnsealedChanges, true);
   await page.getByRole("button", { name: "Seal version", exact: true }).click();
-  await expect(page.getByRole("status", { exact: true })).toHaveText("Sealed");
+  await expect(page.getByRole("status", { exact: true })).toBeEmpty();
   const human = await uxAPI("read", { compareTo: uxFirst.versionId, includeImage: true });
   const ink = human.scene.elements.find((element) => element.type === "freedraw");
   assert.ok(human.changes.changed.some((change) => change.id === "ux-name-label"));
@@ -153,7 +153,7 @@ try {
   await record("ux-after.png", Buffer.from(result.image.dataURL.split(",")[1], "base64"));
   await record("human-visual-read.json", human);
   await record("ux-refined-read.json", result);
-  await page.getByRole("button", { name: "Fit diagram", exact: true }).click();
+  await clickMoreAction(page, "Fit diagram");
   await page.screenshot({ path: join(out, "ux-editor.png") });
   const pixels = await page.evaluate(async (dataURL) => {
     const bitmap = await createImageBitmap(await (await fetch(dataURL)).blob());
