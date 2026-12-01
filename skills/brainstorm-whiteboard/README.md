@@ -86,6 +86,7 @@ node scripts\whiteboard.mjs serve --port 59083 --state-file "<project-directory>
 
 This opt-in mode saves projects and goals, acknowledged edits, pending drafts,
 sealed versions, topic IDs, and question guides together before responding. It restores them on startup.
+User-authored unanswered questions are saved with them, independently of drawing seals.
 The header says **Saved to disk**. Do not combine it with `--import` or edit the
 file while serving. A `.lock` file prevents concurrent writers. After an abrupt
 termination, verify its PID is no longer running before removing the stale lock.
@@ -142,7 +143,7 @@ Plain clicks still select and edit the text. Keyboard users can focus a link and
 press Enter. This viewing layer leaves saved URLs, drafts and seals unchanged.
 
 Saved boards from before projects migrate into **Main project** without changing
-any topic, drawing, version, or question. The format is now version 2; older
+any topic, drawing, version, or question. The format is now version 3; older
 whiteboard builds must not write it. Drawings and questions remain scoped by stable
 topic IDs, independently of the visible project selection.
 
@@ -152,6 +153,47 @@ Content commands still address `--topic` explicitly. Omitting a project on topic
 creation uses the fixed default project, never the human's current selection.
 
 ## Questions and faster edits
+
+### Collect unanswered questions
+
+Right-click a node or blank canvas and choose **Ask a question**. The native
+menu's existing actions stay available. Enter your question and **Save question**
+(or Ctrl/Command+Enter). An element-linked question follows that stable element
+ID; a canvas question stays at the clicked position. A compact **?** marker
+double-clicks open; focus it and press Enter or Space for keyboard access.
+If the linked element disappears, the question remains at its original position.
+
+The **Questions** button beside **Library** lists unanswered questions across
+projects, with project/topic context and **Revisit** navigation. From the drawing,
+Shift+F10 or the Context Menu key starts a question for the selected element,
+or the viewport center. The Questions panel also offers **Ask a question**.
+Escape dismisses the panel or expanded note and restores focus.
+
+Escape or **Keep draft** in the composer keeps unsaved text in this tab.
+Reopen **Questions → Resume unsaved question** to continue. Topic/project
+changes wait until that draft is saved or explicitly cancelled. Cancelling
+nonempty text asks before discarding it; leaving the page warns about a draft.
+Failed saves keep the text and show an error, never a success marker.
+Unsaved drafts are not yet on disk; saved questions are durable when the
+header's More menu says **Saved to disk**. No question sends a chat message,
+calls a model, generates an answer, or changes the existing answered guides.
+
+When the human asks the coordinator to read their queued questions, run from
+this skill folder (use the actual board URL):
+
+```powershell
+node scripts\whiteboard.mjs queued-questions --url http://127.0.0.1:59083/
+```
+
+This read-only command lists **all projects/topics**, not just the visible
+page. Optional `--project "<projectId>"` and `--topic "<topicId>"` filter by
+stable IDs; `--out "<questions.json>"` also saves the result. It includes
+question text, IDs, project/topic names, anchor/fallback coordinates, current
+position, missing-element status, and creation time. The HTTP equivalent is
+`GET /queued-questions` with the instance header from `/health`; see the
+[API reference](references/api-and-elements.md#unanswered-question-queue).
+
+### Existing answered guides
 
 The **Question** dropdown highlights the relevant boxes and arrows without
 moving the camera. Its **Answer** panel opens separately over the canvas.

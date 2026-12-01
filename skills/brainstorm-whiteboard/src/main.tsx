@@ -9,6 +9,9 @@ import type { Question } from "../shared/questions.mjs";
 import { DrawingToolbarToggle } from "./DrawingToolbarToggle.js";
 import { ReorderableDropdown } from "./ReorderableDropdown.js";
 import { TextLinkProjection, TextLinks } from "./TextLinks.js";
+import { QueuedQuestions } from "./QueuedQuestions.js";
+import { parseQuestionQueue } from "../shared/queued-questions.mjs";
+import type { QueuedQuestionView } from "../shared/queued-questions.mjs";
 import "@excalidraw/excalidraw/index.css";
 import "./style.css";
 
@@ -79,6 +82,10 @@ function Whiteboard() {
   const [questions, setQuestions] = useState<ReturnType<typeof parseQuestionCatalog>>(new Map());
   const [questionId, setQuestionId] = useState("");
   const [answerOpen, setAnswerOpen] = useState(false);
+  const [queuedQuestions, setQueuedQuestions] = useState<QueuedQuestionView[]>([]);
+  const [queuedQuestionsOpen, setQueuedQuestionsOpen] = useState(false);
+  const [questionDraft, setQuestionDraft] = useState(false);
+  const questionDraftRef = useRef(false);
   const questionFocus = useRef<Question | null>(null);
   const topicId = useRef("");
   const [creating, setCreating] = useState(false);
@@ -252,6 +259,11 @@ function Whiteboard() {
           }
         } catch (failure) { setError(String(failure)); }
       });
+      events.addEventListener("queued-questions", event => {
+        if (stream.current !== events) return;
+        try { setQueuedQuestions(parseQuestionQueue(JSON.parse((event as MessageEvent<string>).data)).questions); }
+        catch (failure) { setError(String(failure)); }
+      });
       events.onmessage = ({ data }) => {
         if (stream.current !== events || subscribedTopicId !== topicId.current) return;
         try {
@@ -281,7 +293,7 @@ function Whiteboard() {
 
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {
-      if (blocked.current || inFlight.current || displayedBase.current && local.current && fingerprint(displayedBase.current) !== fingerprint(local.current)) {
+      if (questionDraftRef.current || blocked.current || inFlight.current || displayedBase.current && local.current && fingerprint(displayedBase.current) !== fingerprint(local.current)) {
         event.preventDefault(); event.returnValue = "";
       }
     };
@@ -406,6 +418,10 @@ function Whiteboard() {
     setMessage("Fitted this topic's whole diagram, including text and ink. Content and versions are unchanged.");
   }
   function canSwitchTopic() {
+    if (questionDraftRef.current) {
+      setQueuedQuestionsOpen(true); setError("Save or cancel the unsaved question before changing topics. Its original project and topic are kept.");
+      return false;
+    }
     const editor = apiRef.current;
     const applyingEditableScene = installing.current && !questionFocus.current;
     if (!editor || !base.current || inFlight.current || orderingRef.current || applyingEditableScene || pending || blocked.current) return false;
@@ -523,6 +539,21 @@ function Whiteboard() {
     }
   }
   const selectedProject = projects.find((project) => project.projectId === projectId);
+  function revisitQueuedQuestion(question: QueuedQuestionView) {
+    if (!canSwitchTopic()) return false;
+    if (!topics.some(item => item.topicId === question.topicId && item.projectId === question.projectId)) {
+      setError("This question's original topic is unavailable. It was not moved to another topic."); return false;
+    }
+    projectTopics.current.set(projectId, topicId.current);
+    projectTopics.current.set(question.projectId, question.topicId);
+    setProjectId(question.projectId);
+    if (topicId.current !== question.topicId) changeTopic(question.topicId);
+    else {
+      questionFocus.current = null; setQuestionId(""); setAnswerOpen(false);
+      if (base.current) install(base.current);
+    }
+    return true;
+  }
   const selectedQuestion = questions.get(state?.topicId ?? "")?.find((question) => question.id === questionId);
   const activity = conflict ? "Local conflict" : resetting ? "Resetting..." : pending ? "Sending edits..." :
     creating ? "Creating..." : ordering ? "Saving order..." : state ? "" : "Connecting";
@@ -582,10 +613,25 @@ function Whiteboard() {
       <p className="project-goal" aria-label="Project goal"><strong>Goal</strong>{" "}{selectedProject?.goal || "No goal set."}</p>
     </header>
     <main ref={boardRef} className={drawingToolsCollapsed ? "drawing-tools-collapsed" : undefined}><Excalidraw excalidrawAPI={captureApi} onChange={changed} aiEnabled={false} validateEmbeddable={false}
-      theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state || !!questionId} UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
+      theme="light" name="Brainstorm whiteboard" viewModeEnabled={!state || !!questionId}
+      renderTopRightUI={() => <button type="button" className="queued-questions-toggle" title="Questions" aria-label="Questions"
+        aria-expanded={queuedQuestionsOpen} onClick={() => setQueuedQuestionsOpen(value => !value)}>
+        <span aria-hidden="true">?</span> Questions{queuedQuestions.length > 0 && <span className="question-count">{queuedQuestions.length}</span>}
+        {questionDraft && <span className="question-draft-indicator" title="Unsaved question" aria-label="Unsaved question">*</span>}
+      </button>}
+      UIOptions={{ tools: { image: false }, canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}>
       <MainMenu><MainMenu.Item onSelect={downloadLocal}>Download explicit local copy</MainMenu.Item>{!questionId && <MainMenu.DefaultItems.ClearCanvas />}<MainMenu.DefaultItems.Help /></MainMenu>
     </Excalidraw>
       <TextLinks api={api} projection={textLinks} />
+      <QueuedQuestions api={api} container={boardRef} instanceId={instance.current}
+        topic={state && selectedProject ? { topicId: state.topicId, projectId, name: state.topicName, projectName: selectedProject.name } : null}
+        questions={queuedQuestions} open={queuedQuestionsOpen} onOpenChange={setQueuedQuestionsOpen}
+        onDraftChange={dirty => {
+          questionDraftRef.current = dirty; setQuestionDraft(dirty);
+          if (!dirty) setError(value => value?.startsWith("Save or cancel the unsaved question") ? null : value);
+        }}
+        onNavigate={revisitQueuedQuestion} onSaved={queue => setQueuedQuestions(previous =>
+          [...new Map([...previous, ...queue.questions].map(question => [question.id, question])).values()])} />
       <DrawingToolbarToggle container={boardRef} collapsed={drawingToolsCollapsed} onToggle={() => setDrawingToolsCollapsed(value => !value)} />
       {selectedQuestion && <aside id="question-answer-panel" className="question-answer" hidden={!answerOpen} aria-labelledby="question-answer-heading">
         <h2 id="question-answer-heading">Answer</h2>

@@ -342,6 +342,38 @@ first; no queued delta or native undo history is carried into another page.
 
 ## Use in conversation
 
+### Read the human's queued questions
+
+The human can collect unanswered questions during a learning pass without
+interrupting chat. Right-clicking an element or the canvas offers **Ask a
+question** alongside native actions. Saved questions appear as compact **?**
+markers; double-click or keyboard Enter expands them. **Questions** beside
+**Library** lists the queue across projects and navigates to original topics.
+These user-authored notes are separate from the answered **Question** dropdown
+and highlight guides; reading them does not answer, resolve, or revise anything.
+
+When asked to review the queue, verify the known service identity, then run:
+
+```powershell
+node "<skill-directory>\scripts\whiteboard.mjs" queued-questions --url "<known-board-url>"
+```
+
+Omitting filters reads **all** projects and topics, never just the browser's
+selection. Optional `--project` / `--topic` use stable IDs; `--out` saves JSON.
+The [read API](references/api-and-elements.md#unanswered-question-queue) returns
+the original text, stable project/topic/element IDs, contextual names, fallback
+coordinates and the current anchor/missing status. Preserve those identities
+when discussing a question. An element's removal never deletes its question.
+No automatic model call or chat notification occurs when the human saves one.
+
+Saved questions persist alongside drafts, exact seals and existing guide
+revisions with `--state-file` (format 3). Without it they are memory-only.
+Unsubmitted composer text stays in that tab, including after Escape; switching
+topics waits for save or explicit cancellation. Do not reload a tab containing
+unsaved work or substitute another topic.
+
+### Drawing handoffs
+
 For a new board, start from its fresh empty sealed baseline; for a continuing
 discussion, verify/reuse the existing board/topic and read the relevant handoff.
 Draw or refine the needed native visual using the API, then seal its returned

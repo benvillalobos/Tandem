@@ -26,20 +26,22 @@ try {
     process.once("SIGINT", () => void owned.close());
     process.once("SIGTERM", () => void owned.close());
   } else {
-    if (!["health", "projects", "create-project", "topics", "create-topic", "read", "inspect", "edit", "apply", "seal", "snapshot", "questions", "set-questions"].includes(command)) {
-      throw new Error("Use serve, health, projects, create-project, topics, create-topic, read, inspect, edit, apply, seal, snapshot, questions or set-questions.");
+    if (!["health", "projects", "create-project", "topics", "create-topic", "read", "inspect", "edit", "apply", "seal", "snapshot", "questions", "set-questions", "queued-questions"].includes(command)) {
+      throw new Error("Use serve, health, projects, create-project, topics, create-topic, read, inspect, edit, apply, seal, snapshot, questions, set-questions or queued-questions.");
     }
     const url = new URL(values.url);
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.username || url.password) throw new Error("Use the exact loopback URL printed at startup.");
     const health = await (await fetch(new URL("/health", url))).json();
     if (health.service !== SERVICE) throw new Error("This is not the optional whiteboard prototype; no old viewer was adopted.");
     if (command === "health") console.log(JSON.stringify(health));
-    else if (command === "topics" || command === "projects") {
+    else if (["topics", "projects", "queued-questions"].includes(command)) {
       const address = new URL(`/${command}`, url);
-      if (command === "topics" && values.project !== undefined) address.searchParams.set("projectId", values.project);
+      if (command !== "projects" && values.project !== undefined) address.searchParams.set("projectId", values.project);
+      if (command === "queued-questions" && values.topic !== undefined) address.searchParams.set("topicId", values.topic);
       const response = await fetch(address, { headers: { "x-whiteboard-instance": health.instanceId } });
       const result = await response.json();
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${result.error}`);
+      if (values.out && command === "queued-questions") await writeFile(values.out, `${JSON.stringify(result, null, 2)}\n`, "utf8");
       console.log(JSON.stringify(result));
     }
     else {

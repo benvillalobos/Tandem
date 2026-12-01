@@ -113,6 +113,28 @@ For a focused proof, build its expected output directory first:
 | Native restoration and real drafts | `npm run build -- --outDir dist-native-sync` | `node scripts\prove-native-sync.mjs --out "<evidence-directory>"` |
 | Native recipes, branches and UX | `npm run build -- --outDir dist-authoring` | `node scripts\prove-authoring.mjs --out "<evidence-directory>"` |
 | Live question data, named paths and answer panels | `npm run build -- --outDir dist-test` | `node scripts\prove-questions.mjs --out "<evidence-directory>"` |
+| Unanswered question capture, native menus, draft/failure recovery, markers/list, peer updates, stable anchors, read CLI and same-port persistence restart | `npm run build -- --outDir dist-queued` | `node scripts\prove-queued-questions.mjs --out "<evidence-directory>"` |
+
+The queued-question proof records a real interaction video as well as screenshots.
+It needs Playwright's ffmpeg helper; install it only if the proof reports it missing
+(`npx playwright install ffmpeg`). Questions in that proof are isolated fixtures,
+never notes written into a live human board.
+
+### Persistent-board upgrade
+
+Unanswered questions use saved format 3. Read formats 1/2, preserve projects,
+working drafts, exact seal IDs/content and guide revisions, and add an independent
+`queuedQuestions` record. Never restart an older writer against format 3.
+Before a supported same-port restart, verify service/instance/PID ownership,
+back up the exact live state bytes, stop only that owned service, check its lock
+owner is gone before removing a stale lock, and start with the same `--state-file`.
+Compare every pre-existing project/topic/board/guide after restoration, not just
+counts or the latest seal. Keep active editing/conflicted tabs untouched; inspect
+the updated build in a separate verification tab. Old tabs will need an explicit
+reload after their unsent work has been recovered, because instance IDs change.
+Deployment must use the host's supported persistent service mechanism.
+
+### Editor projections
 
 The synchronization proof distinguishes the installed native projection from
 authoritative scene/version data. Untouched mounts, view-only controls and

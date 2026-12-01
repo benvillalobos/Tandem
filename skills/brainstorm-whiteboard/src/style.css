@@ -78,3 +78,37 @@ body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: #293447; }
 .whiteboard > footer { padding: 7px 14px; background: #f5f3ed; font-size: 11px; min-height: 30px; }
 .whiteboard > footer[role="alert"] { color: #922f17; background: #fff0df; }
 .whiteboard > footer button { margin-left: 10px; }
+.excalidraw .queued-questions-toggle { display: flex; align-items: center; gap: 7px; height: 36px; border: 0; border-radius: 8px; padding: 0 12px; background: var(--color-surface-mid); color: var(--color-on-surface); font: inherit; font-size: 12px; cursor: pointer; }
+.queued-questions-toggle > span:first-child { font: bold 17px Excalifont, sans-serif; }
+.question-count { font-size: 11px; border-radius: 10px; padding: 1px 5px; background: #dce5ef; }
+.question-draft-indicator { color: #9c4b14; }
+.excalidraw .queued-question-menu-slot { border-bottom: 1px solid var(--default-border-color); }
+.queued-question-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.queued-question-marker { position: absolute; width: 26px; height: 26px; padding: 0; border: 1px solid #c28324; border-radius: 50%; background: #fff3ca; color: #715017; box-shadow: 0 1px 4px #29344724; pointer-events: auto; font: bold 20px Excalifont, sans-serif; cursor: pointer; }
+.queued-question-marker:hover, .queued-question-marker[aria-expanded=true] { background: #ffe599; border-color: #715017; }
+.queued-question-marker:focus-visible, .queued-questions-toggle:focus-visible, .queued-questions-panel button:focus-visible,
+.queued-question-detail button:focus-visible, .question-composer button:focus-visible { outline: 2px solid #1971c2; outline-offset: 3px; }
+.queued-questions-panel, .queued-question-detail { position: absolute; z-index: 6; width: min(350px, calc(100% - 32px)); max-height: calc(100% - 90px); overflow: auto; padding: 18px; border: 1px solid #d5c6a9; border-radius: 10px; background: #fffef9; box-shadow: 0 4px 18px #29344724; }
+.queued-questions-panel { right: 16px; top: 62px; }
+.queued-question-detail { left: 16px; bottom: 64px; z-index: 5; border-top: 3px solid #c28324; }
+.questions-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.questions-heading h2, .question-composer h2 { margin: 0; font: normal 24px Excalifont, "Segoe UI", sans-serif; }
+.questions-heading h2 span { color: #657185; font: 13px "Segoe UI", sans-serif; }
+.queued-questions-panel button, .queued-question-detail button, .question-composer button { border: 1px solid #bcc9da; border-radius: 6px; background: white; color: #293447; padding: 7px 10px; font: inherit; cursor: pointer; }
+.question-close { float: right; }
+.question-eyebrow { color: #9c4b14; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.question-context { display: block; color: #657185; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.question-text { display: block; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 18px/1.45 Excalifont, "Segoe UI", sans-serif; }
+.question-hint, .question-empty { color: #657185; font-size: 12px; line-height: 1.5; }
+.queued-question-list { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 10px; }
+.queued-question-list > li > button { width: 100%; text-align: left; background: #fffaf0; border-color: #e4d7bf; padding: 12px; }
+.queued-question-list > li > button:hover { border-color: #c28324; }
+.queued-questions-panel .resume-question { display: block; width: 100%; margin-bottom: 10px; border-color: #c28324; }
+.question-composer { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid #d5c6a9; border-radius: 12px; background: #fffef9; color: #293447; box-shadow: 0 8px 36px #29344730; }
+.question-composer::backdrop { background: #29344738; }
+.question-composer label { display: block; margin: 20px 0 8px; font-size: 13px; font-weight: 600; }
+.question-composer textarea { display: block; width: 100%; resize: vertical; min-height: 120px; max-height: 45dvh; border: 1px solid #bcc9da; border-radius: 6px; padding: 12px; color: #293447; background: white; font: 16px/1.5 "Segoe UI", sans-serif; }
+.question-composer textarea:focus { outline: 2px solid #1971c2; outline-offset: 2px; }
+.question-composer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.question-composer-actions button[type=submit] { background: #2b507e; color: white; border-color: #2b507e; }
+.question-save-error { color: #922f17; font-size: 13px; line-height: 1.5; }

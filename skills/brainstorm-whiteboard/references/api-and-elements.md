@@ -46,9 +46,12 @@ is authoritative, including when a default item moves. Default IDs, ownership,
 drawings, versions and question revisions never change.
 
 With `serve --state-file`, project metadata and topic ownership persist alongside
-drawings, exact seals, drafts and question guides in format 2. Format 1 migrates
-into one default project without changing drawing versions or topic IDs.
-An older runtime rejects format 2 instead of discarding project ownership.
+drawings, exact seals, drafts, question guides and the unanswered question queue
+in format 3. Formats 1 and 2 migrate without changing existing drawing versions,
+topic IDs, guide contents or guide revisions. Format 1 gains a default project.
+Older runtimes reject format 3 rather than silently dropping the question queue.
+Back up the exact state file before upgrading/restarting; do not edit it while
+the service is running.
 
 Send `topicId` explicitly on every content request. Omission is compatibility
 for the fixed original `default` topic (Main), **never the human's selected page**.
@@ -73,6 +76,69 @@ invocation. Human and agent use the same content engine.
 | `POST /apply` | `{topicId,expectedVersionId,operations?:[],actions?:[],includeImage?:boolean}` | `{topicId,versionId,sealed:true,effects:{added,changed,removed},image?}` |
 | `GET /questions?topicId=...` | Instance header | `{topicId,revision,paths,questions}` |
 | `POST /questions` | `{topicId,expectedRevision,paths?:[],questions?:[]}` | Updated question data with its new revision |
+| `GET /queued-questions?projectId=...&topicId=...` | Instance header; optional stable-ID filters | `{revision,questions:[...]}` for all matching unanswered user questions |
+| `POST /queued-questions` | `{id,projectId,topicId,text,anchor:{elementId:null|string,x,y}}` | Full updated queue, saved before broadcast/response |
+
+### Unanswered question queue
+
+This queue contains **user-authored, unanswered** questions, not the answered
+highlight guides at `/questions`. No model call, chat notification, answering,
+resolution, task state or drawing edit occurs. There is only append and read.
+
+`GET /queued-questions` defaults to **all projects and topics**. Optional
+`projectId` and `topicId` filter by stable identity, never label or current
+browser selection. Unknown or mismatched project/topic filters fail explicitly.
+Like other JSON operations, it requires `x-whiteboard-instance` from `/health`.
+
+The CLI verifies health and supplies that header:
+
+```powershell
+node scripts\whiteboard.mjs queued-questions --url http://127.0.0.1:59083/
+node scripts\whiteboard.mjs queued-questions --url http://127.0.0.1:59083/ --project "<projectId>" --topic "<topicId>" --out "<questions.json>"
+```
+
+Each returned question has:
+
+```json
+{
+  "id": "question-<client-uuid>",
+  "projectId": "<stable-project-id>",
+  "topicId": "<stable-topic-id>",
+  "text": "<original user text>",
+  "anchor": { "elementId": "<native-id-or-null>", "x": 400, "y": 240 },
+  "createdAt": "<ISO timestamp>",
+  "projectName": "<display context>",
+  "topicName": "<display context>",
+  "status": "unanswered",
+  "position": { "x": 400, "y": 240, "missingElement": false }
+}
+```
+
+Anchor coordinates are the original scene-space fallback. With `elementId`,
+`position` follows the current working element's rotated top-right corner in
+that exact topic, even if another topic reuses its native ID. Without an element,
+the position is the clicked canvas point. If an anchor was removed (including
+while the composer was open), its text/ID/fallback survive and
+`missingElement:true` is explicit. Scene edits do not revise a question.
+The UI overlays markers; they are not native drawing objects and do not appear
+in drawing seals or PNG exports.
+
+POST requires an explicit project/topic pair and a client-generated stable ID.
+Text must be nonblank and at most 10,000 characters; original whitespace is
+retained. A retry of the same ID and exact content returns the existing queue
+without duplicating it or changing its timestamp/revision. Reusing an ID with
+different content returns 409. This protects retries after a lost response.
+Failed disk writes roll memory back and return an error before any broadcast.
+The composer retains unconfirmed text and its ID until save or explicit cancel.
+The queue has its own opaque revision, separate from guide and drawing revisions.
+All subscribed tabs receive the full queue on `queued-questions` SSE, including
+on subscription; ordinary topic events keep current-topic markers following
+their native anchors.
+
+The queue is durable only with `--state-file`, using the same save-before-response
+transaction and exclusive writer lock as drawings. Format 3 stores it under
+`queuedQuestions`; no separate queue file, reseed, seal or migration of answered
+guides is needed. Browser-local, unsubmitted question text is not server state.
 
 ### Compact reads
 

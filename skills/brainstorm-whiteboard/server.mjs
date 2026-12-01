@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createTopics, DEFAULT_PROJECT_ID, DEFAULT_TOPIC_ID } from "./shared/topics.mjs";
 import { BoardError, isRecord } from "./shared/scene.mjs";
 import { createGuides } from "./shared/guides.mjs";
+import { createQuestionQueue } from "./shared/queued-questions.mjs";
 import { authorActions } from "./shared/authoring.mjs";
 
 export const SERVICE = "optional-whiteboard/v1";
@@ -28,13 +29,14 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
   }
   const savedExists = stateFile && existsSync(stateFile);
   const saved = savedExists ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined;
-  if (savedExists && (!isRecord(saved) || ![1, 2].includes(saved.format) || !Array.isArray(saved.topics) || !Array.isArray(saved.guides) ||
-      saved.format === 2 && !Array.isArray(saved.projects) ||
+  if (savedExists && (!isRecord(saved) || ![1, 2, 3].includes(saved.format) || !Array.isArray(saved.topics) || !Array.isArray(saved.guides) ||
+      saved.format >= 2 && !Array.isArray(saved.projects) || saved.format === 3 && !isRecord(saved.queuedQuestions) ||
       !saved.topics.some((topic) => topic?.topicId === DEFAULT_TOPIC_ID) || saved.topics.some((topic) => !isRecord(topic?.savedBoard)))) {
     throw new Error("Unsupported saved whiteboard.");
   }
-  let topics = createTopics(saved ? saved.topics : initialTopics, saved?.format === 2 ? saved.projects : undefined);
+  let topics = createTopics(saved ? saved.topics : initialTopics, saved?.format >= 2 ? saved.projects : undefined);
   let guides = createGuides(saved?.guides, topics);
+  let questionQueue = createQuestionQueue(saved?.queuedQuestions, topics);
   const instanceId = randomUUID(), clients = new Map(), renderJobs = new Map();
   for (const [topicId, questions] of Object.entries(initialQuestions)) {
     const scene = topics.get(topicId).board.state().scene;
@@ -55,7 +57,8 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
     try { writeFileSync(lock, JSON.stringify({ pid: process.pid, port })); }
     catch (error) { releaseLock(); throw error; }
   }
-  const exportState = () => ({ format: 2, projects: topics.listProjects().projects, topics: topics.exportState(), guides: guides.exportState() });
+  const exportState = () => ({ format: 3, projects: topics.listProjects().projects, topics: topics.exportState(), guides: guides.exportState(),
+    queuedQuestions: questionQueue.exportState() });
   const persist = () => {
     if (!stateFile) return;
     const temporary = `${stateFile}.${instanceId}.tmp`;
@@ -76,6 +79,7 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
     } catch (error) {
       topics = createTopics(before.topics, before.projects);
       guides = createGuides(before.guides, topics);
+      questionQueue = createQuestionQueue(before.queuedQuestions, topics);
       throw error;
     }
   };
@@ -134,6 +138,7 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
         response.write(`event: topics\ndata: ${JSON.stringify(topics.list())}\n\n`);
         response.write(`data: ${JSON.stringify(topics.state(topic.topicId))}\n\n`); clients.set(response, topic.topicId);
         response.write(`event: questions\ndata: ${JSON.stringify(guides.read(topic.topicId, topic.board.state().scene))}\n\n`);
+        response.write(`event: queued-questions\ndata: ${JSON.stringify(questionQueue.read())}\n\n`);
         request.on("close", () => clients.delete(response)); return;
       }
       if (path.pathname === "/projects" && ["GET", "POST"].includes(request.method)) {
@@ -174,6 +179,19 @@ export async function startWhiteboard({ port = 0, assetsRoot = assets, initialTo
         const snapshot = renderJobs.get(path.pathname.slice("/render-job/".length));
         if (!snapshot) throw new BoardError(404, "Render capture is unavailable.");
         json(response, 200, snapshot); return;
+      }
+      if (path.pathname === "/queued-questions" && ["GET", "POST"].includes(request.method)) {
+        if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
+        if (request.method === "GET") {
+          json(response, 200, questionQueue.read({
+            projectId: path.searchParams.get("projectId") ?? undefined, topicId: path.searchParams.get("topicId") ?? undefined,
+          })); return;
+        }
+        if (!request.headers["content-type"]?.startsWith("application/json")) throw new BoardError(415, "Use application/json.");
+        const body = await jsonBody(request);
+        const result = mutate(() => questionQueue.add(body));
+        for (const [client] of clients) client.write(`event: queued-questions\ndata: ${JSON.stringify(result)}\n\n`);
+        json(response, 200, result); return;
       }
       if (path.pathname === "/questions" && ["GET", "POST"].includes(request.method)) {
         if (request.headers["x-whiteboard-instance"] !== instanceId) throw new BoardError(403, "Wrong whiteboard instance.");
